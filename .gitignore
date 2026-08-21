@@ -1,0 +1,20 @@
+# Local plan — not for the public repo
+MIGRATION_PLAN.md
+
+# Secrets
+.env
+.env.*
+!.env.example
+config.js
+
+# Pages assemble output
+_site/
+*.csv
+
+# Dependencies / OS / editor
+node_modules/
+.DS_Store
+Thumbs.db
+*.log
+.idea/
+.vscode/

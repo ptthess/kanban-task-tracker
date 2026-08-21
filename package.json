@@ -1,0 +1,10 @@
+{
+  "name": "kanban-task-tracker",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "generate-config": "node scripts/generate-config.mjs",
+    "check-secrets": "node scripts/check-secrets.js"
+  }
+}

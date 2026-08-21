@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Kanban Task Tracker</title>
+    <link rel="stylesheet" href="styles.css">
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+<body>
+    <div id="login-screen" class="login-screen">
+        <div class="login-container">
+            <h1>Kanban Task Tracker</h1>
+            <p>Sign in to open your saved boards, or try a sample board on this device.</p>
+            <div class="login-actions">
+                <button type="button" id="google-login-btn" class="btn-primary">Sign in with Google</button>
+                <p class="login-divider">or</p>
+                <button type="button" id="guest-demo-btn" class="btn-secondary">Try sample board</button>
+            </div>
+            <p class="guest-note">The sample board stays in this browser. It is not saved to the server.</p>
+            <div id="login-error" class="error-message" style="display: none;"></div>
+        </div>
+    </div>
+
+    <div class="app-container" id="app-container" style="display: none;">
+        <header class="header">
+            <h1 id="board-title">Kanban Task Tracker</h1>
+            <div class="header-controls">
+                <div class="board-selector">
+                    <label for="board-select">Project:</label>
+                    <select id="board-select"></select>
+                    <button type="button" id="new-board-btn" class="btn-secondary">+ New</button>
+                    <button type="button" id="rename-board-btn" class="btn-secondary">Rename</button>
+                    <button type="button" id="delete-board-btn" class="btn-secondary btn-danger-outline">Delete</button>
+                </div>
+                <div id="user-info" style="display: flex; align-items: center; gap: 10px;">
+                    <span id="user-email" style="font-size: 12px; color: var(--text-secondary);"></span>
+                    <button type="button" id="logout-btn" class="btn-secondary">Logout</button>
+                </div>
+                <div class="theme-selector">
+                    <label for="theme-select">Theme:</label>
+                    <select id="theme-select">
+                        <option value="classic">Classic</option>
+                        <option value="dark">Dark</option>
+                    </select>
+                </div>
+                <div class="filter-section">
+                    <label for="filter-start-date">Filter by Date Range:</label>
+                    <input type="date" id="filter-start-date" placeholder="Start Date">
+                    <input type="date" id="filter-end-date" placeholder="End Date">
+                    <button type="button" id="apply-filter">Apply Filter</button>
+                    <button type="button" id="clear-filter">Clear Filter</button>
+                </div>
+                <span id="data-status" style="font-size: 12px; color: var(--text-secondary); margin-left: 10px;"></span>
+                <button type="button" id="update-history-btn" class="btn-secondary">Update History</button>
+                <button type="button" id="import-csv" class="btn-secondary">Import CSV</button>
+                <button type="button" id="export-json" class="btn-secondary">Export JSON</button>
+                <button type="button" id="import-json" class="btn-secondary">Import JSON</button>
+            </div>
+        </header>
+
+        <div class="kanban-board" id="kanban-board">
+            <div class="column" data-column="ideas">
+                <div class="column-header">
+                    <h2>Ideas</h2>
+                    <span class="ticket-count" id="count-ideas">0</span>
+                </div>
+                <div class="tickets-container" id="tickets-ideas"></div>
+                <button type="button" class="add-ticket-btn" data-column="ideas">+ Add a card</button>
+            </div>
+
+            <div class="column" data-column="backlog">
+                <div class="column-header">
+                    <h2>Backlog (Accepted Ideas)</h2>
+                    <span class="ticket-count" id="count-backlog">0</span>
+                </div>
+                <div class="tickets-container" id="tickets-backlog"></div>
+                <button type="button" class="add-ticket-btn" data-column="backlog">+ Add a card</button>
+            </div>
+
+            <div class="column" data-column="in-progress">
+                <div class="column-header">
+                    <h2>In Progress</h2>
+                    <span class="ticket-count" id="count-in-progress">0</span>
+                </div>
+                <div class="tickets-container" id="tickets-in-progress"></div>
+                <button type="button" class="add-ticket-btn" data-column="in-progress">+ Add a card</button>
+            </div>
+
+            <div class="column" data-column="done">
+                <div class="column-header">
+                    <h2>Done</h2>
+                    <span class="ticket-count" id="count-done">0</span>
+                </div>
+                <div class="tickets-container" id="tickets-done"></div>
+                <button type="button" class="add-ticket-btn" data-column="done">+ Add a card</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="modal" id="history-modal">
+        <div class="modal-content" style="max-width: 800px;">
+            <div class="modal-header">
+                <h2>Update History</h2>
+                <button type="button" class="close-modal" id="close-history-modal">&times;</button>
+            </div>
+            <div class="modal-body">
+                <div class="form-group">
+                    <label for="history-view-mode">View by:</label>
+                    <select id="history-view-mode">
+                        <option value="day">Day</option>
+                        <option value="week">Week</option>
+                        <option value="month">Month</option>
+                    </select>
+                </div>
+                <div id="history-content" style="max-height: 60vh; overflow-y: auto; margin-top: 20px;"></div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn-secondary" id="close-history-btn">Close</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="modal" id="ticket-modal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2 id="modal-title">Ticket Details</h2>
+                <button type="button" class="close-modal" id="close-modal">&times;</button>
+            </div>
+            <div class="modal-body">
+                <div class="form-group">
+                    <label for="ticket-title">Title:</label>
+                    <input type="text" id="ticket-title" placeholder="Enter ticket title">
+                </div>
+                <div class="form-group">
+                    <label for="ticket-description">Description:</label>
+                    <textarea id="ticket-description" placeholder="Add a more detailed description..."></textarea>
+                </div>
+                <div class="form-group">
+                    <label>Category:</label>
+                    <select id="ticket-category">
+                        <option value="Task">Task</option>
+                        <option value="Graphics">Graphics</option>
+                        <option value="Feature">Feature</option>
+                        <option value="Bug">Bug</option>
+                        <option value="Compatibility">Compatibility</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label for="ticket-due-date">Due Date:</label>
+                    <input type="datetime-local" id="ticket-due-date">
+                </div>
+                <div class="form-group">
+                    <label>Column:</label>
+                    <select id="ticket-column">
+                        <option value="ideas">Ideas</option>
+                        <option value="backlog">Backlog (Accepted Ideas)</option>
+                        <option value="in-progress">In Progress</option>
+                        <option value="done">Done</option>
+                    </select>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn-primary" id="save-ticket">Save</button>
+                <button type="button" class="btn-danger" id="delete-ticket">Delete</button>
+                <button type="button" class="btn-secondary" id="cancel-ticket">Cancel</button>
+            </div>
+        </div>
+    </div>
+
+    <input type="file" id="csv-file-input" accept=".csv" style="display: none;">
+    <input type="file" id="json-file-input" accept=".json" style="display: none;">
+
+    <script src="config.example.js"></script>
+    <script src="config.js"></script>
+    <script src="sample-board.js"></script>
+    <script src="app.js"></script>
+</body>
+</html>
