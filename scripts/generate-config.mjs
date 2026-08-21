@@ -43,6 +43,13 @@ function pick(env, ...keys) {
     return '';
 }
 
+function isAnonOrPublishableKey(value) {
+    return (
+        (value.startsWith('eyJ') && value.split('.').length === 3) ||
+        value.startsWith('sb_publishable_')
+    );
+}
+
 const env = { ...loadEnvDir(projectRoot), ...process.env };
 
 const url = pick(env, 'VITE_SUPABASE_URL', 'SUPABASE_URL').replace(/\s/g, '');
@@ -51,7 +58,11 @@ const allowedEmail = pick(env, 'KANBAN_ALLOWED_EMAIL').replace(/[\r\n]/g, '').tr
 
 const missing = [];
 if (!url || url.includes('YOUR_PROJECT_REF')) missing.push('VITE_SUPABASE_URL (.env.local)');
-if (!anonKey || anonKey === 'your-anon-key') missing.push('VITE_SUPABASE_ANON_KEY (.env.local)');
+if (!anonKey || anonKey === 'your-anon-key' || !isAnonOrPublishableKey(anonKey)) {
+    missing.push(
+        'VITE_SUPABASE_ANON_KEY (.env.local) — paste the full anon JWT (starts with eyJ) or publishable key (starts with sb_publishable_) from Hess Programming → Project Settings → API. Do not use the service_role/secret key.'
+    );
+}
 if (!allowedEmail || allowedEmail === 'you@example.com') {
     missing.push('KANBAN_ALLOWED_EMAIL (.env.local)');
 }

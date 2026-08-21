@@ -20,7 +20,7 @@ HTML, CSS, JavaScript, Supabase, Google sign-in.
 ## Run locally
 
 1. Copy `.env.example` to `.env.local`.
-2. Set `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, and `KANBAN_ALLOWED_EMAIL`.
+2. Set `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, and `KANBAN_ALLOWED_EMAIL`. The anon key must be the full `anon`/`publishable` value from Project Settings → API (it starts with `eyJ` or `sb_publishable_`). Do not use the `service_role`/`secret` key.
 3. Generate the gitignored client config:
 
 ```bash
@@ -39,7 +39,7 @@ Do not commit `.env.local` or `config.js`. GitHub Actions generates `config.js` 
 
 ## Database
 
-`database_schema.sql` creates `boards` and `tickets` with RLS. In the Supabase SQL editor, replace the placeholder email before running. Do not commit a filled-in copy.
+The schema SQL is local-only (`scripts/database_schema.sql`, gitignored). It creates `boards` and `tickets` with RLS. In the Supabase SQL editor, replace the placeholder email before running. Do not commit a filled-in copy.
 
 ## License
 

@@ -6,6 +6,8 @@ MIGRATION_PLAN.md
 .env.*
 !.env.example
 config.js
+database_schema.sql
+scripts/database_schema.sql
 
 # Pages assemble output
 _site/

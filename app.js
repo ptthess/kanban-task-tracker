@@ -23,14 +23,21 @@ class KanbanBoard {
         this.init();
     }
 
+    looksLikeAnonKey(value) {
+        const key = String(value || '').replace(/\s/g, '');
+        return (
+            (key.startsWith('eyJ') && key.split('.').length === 3) ||
+            key.startsWith('sb_publishable_')
+        );
+    }
+
     hasSupabaseConfig() {
         return (
             typeof supabase !== 'undefined' &&
             typeof SUPABASE_CONFIG !== 'undefined' &&
             Boolean(SUPABASE_CONFIG?.url) &&
             !SUPABASE_CONFIG.url.includes('YOUR_PROJECT_REF') &&
-            Boolean(SUPABASE_CONFIG?.anonKey) &&
-            SUPABASE_CONFIG.anonKey !== 'your-anon-key'
+            this.looksLikeAnonKey(SUPABASE_CONFIG?.anonKey)
         );
     }
 
@@ -57,6 +64,15 @@ class KanbanBoard {
         this.showAuthCallbackError();
 
         if (!this.hasSupabaseConfig()) {
+            if (
+                typeof SUPABASE_CONFIG !== 'undefined' &&
+                SUPABASE_CONFIG.url &&
+                !String(SUPABASE_CONFIG.url).includes('YOUR_PROJECT_REF')
+            ) {
+                this.showError(
+                    'Saved boards are misconfigured: the Supabase anon key is not a full anon or publishable key.'
+                );
+            }
             this.showLoginScreen();
             return;
         }
@@ -402,7 +418,7 @@ class KanbanBoard {
 
             if (error) {
                 if (error.code === 'PGRST116' || error.message?.includes('boards')) {
-                    this.showError('Boards table not found. Please run database_schema.sql in Supabase.');
+                    this.showError('Boards table not found. Run scripts/database_schema.sql in the Supabase SQL editor.');
                     return;
                 }
                 throw error;
@@ -649,7 +665,7 @@ class KanbanBoard {
                 if (error.code === 'PGRST116') {
                     // Table doesn't exist - show helpful message
                     this.showError('Database table not found. Please run the SQL schema in Supabase SQL Editor.');
-                    console.error('Table "tickets" does not exist. Run database_schema.sql');
+                    console.error('Table "tickets" does not exist. Run scripts/database_schema.sql');
                     return;
                 }
                 throw error;
