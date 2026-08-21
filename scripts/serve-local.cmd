@@ -2,16 +2,15 @@
 setlocal
 cd /d "%~dp0.."
 
-echo Serving %CD%
-echo Open http://localhost:8080
+echo Starting Vite dev server...
 echo Press Ctrl+C to stop.
 echo.
 
-start "" "http://localhost:8080"
-
-where py >nul 2>&1
+where npm >nul 2>&1
 if %errorlevel%==0 (
-    py -3 -m http.server 8080
-) else (
-    python -m http.server 8080
+    npm run dev -- --open
+    goto :eof
 )
+
+echo Node.js/npm was not found. Install Node.js, then run: npm install
+pause

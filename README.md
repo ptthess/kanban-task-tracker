@@ -15,27 +15,22 @@ A browser Kanban board. Visitors can try a sample board in this browser. Signing
 
 ## Stack
 
-HTML, CSS, JavaScript, Supabase, Google sign-in.
+HTML, CSS, TypeScript, Vite, Supabase, Google sign-in.
 
 ## Run locally
 
 1. Copy `.env.example` to `.env.local`.
 2. Set `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, and `KANBAN_ALLOWED_EMAIL`. The anon key must be the full `anon`/`publishable` value from Project Settings → API (it starts with `eyJ` or `sb_publishable_`). Do not use the `service_role`/`secret` key.
-3. Generate the gitignored client config:
+3. Install dependencies and start the Vite dev server:
 
 ```bash
-npm run generate-config
+npm install
+npm run dev
 ```
 
-4. Serve the folder:
+4. Open [http://localhost:8080](http://localhost:8080). Use **Try sample board** without an account.
 
-```bash
-python -m http.server 8080
-```
-
-5. Open [http://localhost:8080](http://localhost:8080). Use **Try sample board** without an account.
-
-Do not commit `.env.local` or `config.js`. GitHub Actions generates `config.js` at deploy time from repository secrets.
+Do not commit `.env.local`. GitHub Actions injects the same keys at build time.
 
 ## Database
 

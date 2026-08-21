@@ -15,7 +15,7 @@ const SKIP_PATH_RE =
 
 const LOCAL_ONLY_RE = /(?:^|\/)(?:config\.js|BoardData\.json|\.env|\.env\.local)$/i;
 
-const ALLOWLIST_RE = /(?:^|\/)\.env\.example$|config\.example\.js$|check-secrets\.js$/;
+const ALLOWLIST_RE = /(?:^|\/)\.env\.example$|check-secrets\.js$/;
 
 const FORBIDDEN_NAMES = /(?:^|\/)(?:config\.js|BoardData\.json|\.env|\.env\.local)$/i;
 

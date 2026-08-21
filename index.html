@@ -5,7 +5,6 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Kanban Task Tracker</title>
     <link rel="stylesheet" href="styles.css">
-    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body>
     <div id="login-screen" class="login-screen">
@@ -171,8 +170,6 @@
     <input type="file" id="csv-file-input" accept=".csv" style="display: none;">
     <input type="file" id="json-file-input" accept=".json" style="display: none;">
 
-    <script src="config.js"></script>
-    <script src="sample-board.js"></script>
-    <script src="app.js"></script>
+    <script type="module" src="/src/main.ts"></script>
 </body>
 </html>

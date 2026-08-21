@@ -23,23 +23,26 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Generate config.js from secrets
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build
         env:
           VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
           KANBAN_ALLOWED_EMAIL: ${{ secrets.KANBAN_ALLOWED_EMAIL }}
-        run: node scripts/generate-config.mjs
-
-      - name: Assemble static site
-        run: |
-          mkdir -p _site
-          cp index.html app.js styles.css sample-board.js config.js CNAME _site/
+        run: npm run build
 
       - uses: actions/configure-pages@v5
 
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: _site
+          path: dist
 
       - id: deployment
         uses: actions/deploy-pages@v4
