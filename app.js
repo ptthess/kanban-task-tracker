@@ -54,36 +54,67 @@ class KanbanBoard {
     async init() {
         this.setupEventListeners();
         this.loadTheme();
+        this.showAuthCallbackError();
 
-        if (this.hasSupabaseConfig()) {
-            this.supabase = supabase.createClient(SUPABASE_CONFIG.url, SUPABASE_CONFIG.anonKey);
-
-            const { data: { session } } = await this.supabase.auth.getSession();
-            this.supabase.auth.onAuthStateChange(async (event, session) => {
-                if (event === 'SIGNED_IN' && session) {
-                    await this.handleAuthState(session);
-                } else if (event === 'SIGNED_OUT' && !this.isGuest) {
-                    this.showLoginScreen();
-                }
-            });
-
-            if (session) {
-                await this.handleAuthState(session);
-                return;
-            }
+        if (!this.hasSupabaseConfig()) {
+            this.showLoginScreen();
+            return;
         }
 
-        this.showLoginScreen();
+        const anonKey = String(SUPABASE_CONFIG.anonKey || '').replace(/\s/g, '');
+        this.supabase = supabase.createClient(SUPABASE_CONFIG.url.trim(), anonKey, {
+            auth: {
+                detectSessionInUrl: true,
+                persistSession: true,
+                autoRefreshToken: true,
+                flowType: 'pkce'
+            }
+        });
+
+        this.supabase.auth.onAuthStateChange(async (event, session) => {
+            if (this.isGuest && event !== 'SIGNED_IN') return;
+
+            if (session && (event === 'INITIAL_SESSION' || event === 'SIGNED_IN')) {
+                await this.handleAuthState(session);
+                this.clearAuthParamsFromUrl();
+                return;
+            }
+
+            if (!session && (event === 'INITIAL_SESSION' || event === 'SIGNED_OUT') && !this.isGuest) {
+                this.showLoginScreen();
+            }
+        });
+    }
+
+    showAuthCallbackError() {
+        const params = new URLSearchParams(window.location.search);
+        const error = params.get('error_description') || params.get('error');
+        if (error) {
+            this.showError(error.replace(/\+/g, ' '));
+        }
+    }
+
+    clearAuthParamsFromUrl() {
+        if (!window.history.replaceState) return;
+        const url = new URL(window.location.href);
+        if (!url.search && !url.hash) return;
+        url.search = '';
+        url.hash = '';
+        window.history.replaceState({}, document.title, url.pathname);
     }
 
     async handleAuthState(session) {
         this.user = session.user;
-        const userEmail = this.user.email?.toLowerCase();
-        const allowedEmail = SUPABASE_CONFIG.allowedEmail.toLowerCase();
+        const userEmail = (this.user.email || '').trim().toLowerCase();
+        const allowedEmail = String(SUPABASE_CONFIG.allowedEmail || '').trim().toLowerCase();
 
-        if (userEmail !== allowedEmail) {
+        if (!userEmail || userEmail !== allowedEmail) {
             await this.supabase.auth.signOut();
-            this.showError('This Google account is not authorized to open saved boards. You can still try the sample board.');
+            this.showError(
+                userEmail
+                    ? `Signed in as ${userEmail}, which is not authorized to open saved boards. You can still try the sample board.`
+                    : 'This Google account is not authorized to open saved boards. You can still try the sample board.'
+            );
             this.showLoginScreen();
             return;
         }
@@ -284,7 +315,7 @@ class KanbanBoard {
             const { error } = await this.supabase.auth.signInWithOAuth({
                 provider: 'google',
                 options: {
-                    redirectTo: window.location.origin + window.location.pathname
+                    redirectTo: `${window.location.origin}/`
                 }
             });
             if (error) throw error;

@@ -45,9 +45,9 @@ function pick(env, ...keys) {
 
 const env = { ...loadEnvDir(projectRoot), ...process.env };
 
-const url = pick(env, 'VITE_SUPABASE_URL', 'SUPABASE_URL');
-const anonKey = pick(env, 'VITE_SUPABASE_ANON_KEY', 'VITE_SUPABASE_KEY', 'SUPABASE_ANON_KEY');
-const allowedEmail = pick(env, 'KANBAN_ALLOWED_EMAIL');
+const url = pick(env, 'VITE_SUPABASE_URL', 'SUPABASE_URL').replace(/\s/g, '');
+const anonKey = pick(env, 'VITE_SUPABASE_ANON_KEY', 'VITE_SUPABASE_KEY', 'SUPABASE_ANON_KEY').replace(/\s/g, '');
+const allowedEmail = pick(env, 'KANBAN_ALLOWED_EMAIL').replace(/[\r\n]/g, '').trim();
 
 const missing = [];
 if (!url || url.includes('YOUR_PROJECT_REF')) missing.push('VITE_SUPABASE_URL (.env.local)');
