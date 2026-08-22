@@ -23,38 +23,45 @@
 
     <div class="app-container" id="app-container" style="display: none;">
         <header class="header">
-            <h1 id="board-title">Kanban Task Tracker</h1>
-            <div class="header-controls">
-                <div class="board-selector">
+            <div class="header-top">
+                <h1 id="board-title">Kanban Task Tracker</h1>
+                <div class="header-account">
+                    <div id="user-info" class="user-info">
+                        <span id="user-email" class="user-email"></span>
+                        <button type="button" id="logout-btn" class="btn-secondary">Logout</button>
+                    </div>
+                    <div class="theme-selector">
+                        <label for="theme-select">Theme:</label>
+                        <select id="theme-select">
+                            <option value="classic">Classic</option>
+                            <option value="dark">Dark</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="header-group filter-section">
+                    <label for="filter-start-date">Date range:</label>
+                    <input type="date" id="filter-start-date" aria-label="Start date">
+                    <span class="filter-separator">to</span>
+                    <input type="date" id="filter-end-date" aria-label="End date">
+                    <button type="button" id="apply-filter" class="btn-primary">Apply Filter</button>
+                    <button type="button" id="clear-filter" class="btn-secondary">Clear Filter</button>
+                </div>
+            </div>
+            <div class="header-toolbar">
+                <div class="header-group board-selector">
                     <label for="board-select">Project:</label>
                     <select id="board-select"></select>
                     <button type="button" id="new-board-btn" class="btn-secondary">+ New</button>
                     <button type="button" id="rename-board-btn" class="btn-secondary">Rename</button>
                     <button type="button" id="delete-board-btn" class="btn-secondary btn-danger-outline">Delete</button>
                 </div>
-                <div id="user-info" style="display: flex; align-items: center; gap: 10px;">
-                    <span id="user-email" style="font-size: 12px; color: var(--text-secondary);"></span>
-                    <button type="button" id="logout-btn" class="btn-secondary">Logout</button>
+                <div class="header-group header-actions">
+                    <span id="data-status" class="data-status"></span>
+                    <button type="button" id="update-history-btn" class="btn-secondary">Update History</button>
+                    <button type="button" id="import-csv" class="btn-secondary">Import CSV</button>
+                    <button type="button" id="export-json" class="btn-secondary">Export JSON</button>
+                    <button type="button" id="import-json" class="btn-secondary">Import JSON</button>
                 </div>
-                <div class="theme-selector">
-                    <label for="theme-select">Theme:</label>
-                    <select id="theme-select">
-                        <option value="classic">Classic</option>
-                        <option value="dark">Dark</option>
-                    </select>
-                </div>
-                <div class="filter-section">
-                    <label for="filter-start-date">Filter by Date Range:</label>
-                    <input type="date" id="filter-start-date" placeholder="Start Date">
-                    <input type="date" id="filter-end-date" placeholder="End Date">
-                    <button type="button" id="apply-filter">Apply Filter</button>
-                    <button type="button" id="clear-filter">Clear Filter</button>
-                </div>
-                <span id="data-status" style="font-size: 12px; color: var(--text-secondary); margin-left: 10px;"></span>
-                <button type="button" id="update-history-btn" class="btn-secondary">Update History</button>
-                <button type="button" id="import-csv" class="btn-secondary">Import CSV</button>
-                <button type="button" id="export-json" class="btn-secondary">Export JSON</button>
-                <button type="button" id="import-json" class="btn-secondary">Import JSON</button>
             </div>
         </header>
 
