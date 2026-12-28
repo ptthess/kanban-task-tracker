@@ -888,11 +888,9 @@ export class KanbanBoard {
       const dueDate = document.createElement('span');
       dueDate.className = 'ticket-due-date';
       const date = new Date(ticket.dueDate);
-      const now = new Date();
-      if (date < now && ticket.column !== 'done') {
-        dueDate.classList.add('overdue');
-      }
-      dueDate.textContent = this.formatDateShort(date);
+      const isOverdue = date < new Date() && ticket.column !== 'done';
+      dueDate.classList.toggle('overdue', isOverdue);
+      dueDate.textContent = `${isOverdue ? 'Overdue:' : 'Due'} ${this.formatDateShort(date)}`;
       meta.appendChild(dueDate);
     }
 
@@ -909,7 +907,8 @@ export class KanbanBoard {
   formatDateShort(date: Date): string {
     const options: Intl.DateTimeFormatOptions = {
       month: 'short',
-      day: 'numeric'
+      day: 'numeric',
+      year: date.getFullYear() === new Date().getFullYear() ? undefined : 'numeric'
     };
     return date.toLocaleDateString('en-US', options);
   }

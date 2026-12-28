@@ -451,16 +451,8 @@ body.dark-theme .login-container p {
 .ticket-due-date {
     font-size: 14px;
     color: var(--text-tertiary);
-    display: flex;
-    align-items: center;
-    gap: 4px;
     transition: color 0.3s ease;
     font-weight: 500;
-}
-
-.ticket-due-date::before {
-    content: "🕐";
-    font-size: 14px;
 }
 
 .ticket-due-date.overdue {
