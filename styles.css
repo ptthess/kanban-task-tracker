@@ -84,8 +84,7 @@ body {
     display: flex;
     justify-content: center;
     align-items: center;
-    min-height: 100vh;
-    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+    min-height: calc(100vh - 40px);
 }
 
 .login-container {
@@ -106,33 +105,30 @@ body {
 
 .login-container p {
     color: #555;
-    margin-bottom: 30px;
+    margin-bottom: 28px;
     font-size: 16px;
+    line-height: 1.5;
 }
 
 .login-actions {
     display: flex;
     flex-direction: column;
-    gap: 12px;
 }
 
 .login-actions .btn-primary,
 .login-actions .btn-secondary {
     width: 100%;
+    padding: 12px 16px;
+    font-size: 16px;
 }
 
-.login-divider {
-    margin: 0;
-    color: #555;
-    font-size: 13px;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
+.login-actions .login-note {
+    margin: 8px 0 24px;
+    font-size: 14px;
 }
 
-.guest-note {
-    margin: 18px 0 0;
-    font-size: 13px;
-    color: #555;
+.login-actions .login-note:last-child {
+    margin-bottom: 0;
 }
 
 .error-message {
