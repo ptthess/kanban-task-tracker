@@ -35,12 +35,12 @@
                             <option value="dark">Dark</option>
                         </select>
                     </div>
-                    <button type="button" id="logout-btn" class="btn-secondary">Logout</button>
+                    <button type="button" id="logout-btn" class="btn-secondary">Log out</button>
                 </div>
             </div>
             <div class="header-toolbar">
                 <div class="header-group board-selector">
-                    <label for="board-select">Project:</label>
+                    <label for="board-select">Board:</label>
                     <select id="board-select"></select>
                     <button type="button" id="new-board-btn" class="btn-secondary">+ New</button>
                     <button type="button" id="rename-board-btn" class="btn-secondary">Rename</button>
@@ -53,16 +53,16 @@
                         <input type="date" id="filter-start-date" aria-label="Due from">
                         <span class="filter-separator">to</span>
                         <input type="date" id="filter-end-date" aria-label="Due until">
-                        <button type="button" id="clear-filter" class="btn-secondary">Clear Filter</button>
+                        <button type="button" id="clear-filter" class="btn-secondary">Clear filter</button>
                     </div>
                     <div class="header-group header-actions">
-                        <button type="button" id="update-history-btn" class="btn-secondary">Update History</button>
+                        <button type="button" id="update-history-btn" class="btn-secondary">Completed cards</button>
                         <details class="menu" id="file-menu">
-                            <summary class="btn-secondary">Import / Export</summary>
+                            <summary class="btn-secondary">Import / export</summary>
                             <div class="menu-items">
-                                <button type="button" id="import-csv" class="btn-secondary">Import CSV</button>
-                                <button type="button" id="import-json" class="btn-secondary">Import JSON</button>
-                                <button type="button" id="export-json" class="btn-secondary">Export JSON</button>
+                                <button type="button" id="import-csv" class="btn-secondary">Import CSV from Trello</button>
+                                <button type="button" id="import-json" class="btn-secondary">Import cards (JSON)</button>
+                                <button type="button" id="export-json" class="btn-secondary">Export this board (JSON)</button>
                             </div>
                         </details>
                     </div>
@@ -116,7 +116,7 @@
     <dialog class="modal" id="history-modal" aria-labelledby="history-heading">
         <div class="modal-content" style="max-width: 800px;">
             <div class="modal-header">
-                <h2 id="history-heading">Update History</h2>
+                <h2 id="history-heading">Completed cards</h2>
                 <button type="button" class="close-modal" id="close-history-modal" aria-label="Close">&times;</button>
             </div>
             <div class="modal-body">
@@ -139,18 +139,18 @@
     <dialog class="modal" id="ticket-modal" aria-labelledby="modal-title">
         <form class="modal-content" id="ticket-form" novalidate>
             <div class="modal-header">
-                <h2 id="modal-title">Ticket Details</h2>
+                <h2 id="modal-title">Edit card</h2>
                 <button type="button" class="close-modal" id="close-modal" aria-label="Close">&times;</button>
             </div>
             <div class="modal-body">
                 <div class="form-group">
                     <label for="ticket-title">Title:</label>
-                    <input type="text" id="ticket-title" placeholder="Enter ticket title" required aria-describedby="ticket-title-error">
+                    <input type="text" id="ticket-title" placeholder="What needs to be done?" required aria-describedby="ticket-title-error">
                     <p id="ticket-title-error" class="field-error" role="alert" hidden>Please enter a title.</p>
                 </div>
                 <div class="form-group">
                     <label for="ticket-description">Description:</label>
-                    <textarea id="ticket-description" placeholder="Add a more detailed description..."></textarea>
+                    <textarea id="ticket-description" placeholder="Details, links or notes (optional)"></textarea>
                 </div>
                 <div class="form-group">
                     <label for="ticket-category">Category:</label>
@@ -163,7 +163,7 @@
                     </select>
                 </div>
                 <div class="form-group">
-                    <label for="ticket-due-date">Due Date:</label>
+                    <label for="ticket-due-date">Due (optional):</label>
                     <input type="datetime-local" id="ticket-due-date">
                 </div>
                 <div class="form-group">

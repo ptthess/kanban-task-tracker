@@ -295,7 +295,7 @@ export class KanbanBoard {
     this.closeModal();
     this.closeHistoryModal();
     const logoutBtn = document.getElementById('logout-btn');
-    if (logoutBtn) logoutBtn.textContent = 'Logout';
+    if (logoutBtn) logoutBtn.textContent = 'Log out';
     const emailEl = document.getElementById('user-email');
     if (emailEl) emailEl.textContent = '';
   }
@@ -310,7 +310,7 @@ export class KanbanBoard {
       if (logoutBtn) logoutBtn.textContent = 'Exit sample';
     } else if (this.user) {
       if (emailEl) emailEl.textContent = this.user.email ?? '';
-      if (logoutBtn) logoutBtn.textContent = 'Logout';
+      if (logoutBtn) logoutBtn.textContent = 'Log out';
     }
   }
 
@@ -496,7 +496,7 @@ export class KanbanBoard {
     const canDelete = this.boards.length > 1;
     deleteBtn.disabled = !canDelete;
     deleteBtn.title = canDelete
-      ? 'Delete this project board and all its cards'
+      ? 'Delete this board and all its cards'
       : 'Cannot delete the last board';
   }
 
@@ -667,7 +667,7 @@ export class KanbanBoard {
 
   promptCreateBoard(): void {
     if (!this.isAuthorized) return;
-    const name = prompt('Enter a name for the new project board:');
+    const name = prompt('Name of the new board:');
     if (name === null) return;
     void this.createBoard(name);
   }
@@ -714,7 +714,7 @@ export class KanbanBoard {
     if (!this.isAuthorized || !this.currentBoardId) return;
     const board = this.getCurrentBoard();
     if (!board) return;
-    const name = prompt('Rename project board:', board.name);
+    const name = prompt('New name for this board:', board.name);
     if (name === null) return;
     void this.renameBoard(this.currentBoardId, name);
   }
@@ -1023,6 +1023,7 @@ export class KanbanBoard {
     categorySelect.querySelector('[data-imported]')?.remove();
     requireDialog('ticket-modal').showModal();
 
+    requireElement('modal-title').textContent = ticket ? 'Edit card' : 'New card';
     if (ticket) {
       this.currentTicketId = ticket.id;
       requireInput('ticket-title').value = ticket.title;
@@ -1093,7 +1094,7 @@ export class KanbanBoard {
 
   saveTicket(): void {
     if (!this.currentBoardId) {
-      alert('No project board selected.');
+      alert('No board selected.');
       return;
     }
 
@@ -1127,7 +1128,7 @@ export class KanbanBoard {
   }
 
   deleteTicket(): void {
-    if (this.currentTicketId && confirm('Are you sure you want to delete this ticket?')) {
+    if (this.currentTicketId && confirm('Delete this card? This cannot be undone.')) {
       this.deleteTicketById(this.currentTicketId);
       this.closeModal();
       this.renderBoard();
@@ -1210,7 +1211,7 @@ export class KanbanBoard {
       if (typeof text !== 'string') return;
       const cards = cardsFromCsv(text, this.currentBoardId, this.tickets);
       this.addImportedCards(cards);
-      alert(`Imported ${cards.length} tickets from CSV`);
+      alert(`Imported ${cards.length} cards from CSV`);
       input.value = '';
     };
     reader.readAsText(file);
@@ -1258,12 +1259,12 @@ export class KanbanBoard {
         const cards = cardsFromJson(parsed, this.currentBoardId, this.tickets);
         if (!cards) {
           alert(
-            'Invalid JSON format. Expected an array of tickets or an export object with a tickets array.'
+            'Invalid JSON format. Choose a file made with "Export this board".'
           );
           return;
         }
         this.addImportedCards(cards);
-        alert(`Imported ${cards.length} tickets into the current board`);
+        alert(`Imported ${cards.length} cards into this board`);
       } catch (error) {
         alert('Error parsing JSON file: ' + toAppError(error).message);
       }
@@ -1302,7 +1303,7 @@ export class KanbanBoard {
     const periods = groupHistory(this.tickets, viewMode);
     if (periods.length === 0) {
       contentEl.innerHTML =
-        '<p style="text-align: center; color: var(--text-secondary); padding: 20px;">No completed tasks found.</p>';
+        '<p style="text-align: center; color: var(--text-secondary); padding: 20px;">No completed cards yet. Cards appear here when they are in Done.</p>';
       return;
     }
 
@@ -1319,7 +1320,7 @@ export class KanbanBoard {
       element(
         'div',
         'history-count',
-        `${tickets.length} task${tickets.length !== 1 ? 's' : ''} completed`
+        `${tickets.length} card${tickets.length !== 1 ? 's' : ''} completed`
       )
     );
     return period;
