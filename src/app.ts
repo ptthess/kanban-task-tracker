@@ -913,6 +913,8 @@ export class KanbanBoard {
       meta.appendChild(dueDate);
     }
 
+    meta.appendChild(this.createMoveButtons(ticket));
+
     div.appendChild(title);
     div.appendChild(meta);
 
@@ -921,6 +923,35 @@ export class KanbanBoard {
     });
 
     return div;
+  }
+
+  /** Dragging does not work on touch screens or from the keyboard. */
+  createMoveButtons(ticket: Ticket): HTMLElement {
+    const buttons = element('span', 'move-buttons');
+    const index = COLUMNS.findIndex((column) => column === ticket.column);
+
+    for (const [step, arrow] of [[-1, '←'], [1, '→']] as const) {
+      const column = COLUMNS[index + step];
+      if (!column) continue;
+      const button = element('button', 'move-button', arrow) as HTMLButtonElement;
+      button.type = 'button';
+      button.dataset.step = String(step);
+      button.title = `Move to ${document.querySelector(`[data-column="${column}"] h2`)?.textContent}`;
+      button.setAttribute('aria-label', button.title);
+      button.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.updateTicket(ticket.id, { column });
+        this.renderBoard();
+        // Keep the same arrow focused, so that a card can be moved on right away.
+        const card = document.querySelector(`[data-ticket-id="${CSS.escape(ticket.id)}"]`);
+        const next =
+          card?.querySelector<HTMLElement>(`[data-step="${step}"]`) ??
+          card?.querySelector<HTMLElement>('.ticket-title');
+        next?.focus();
+      });
+      buttons.append(button);
+    }
+    return buttons;
   }
 
   formatDateShort(date: Date): string {

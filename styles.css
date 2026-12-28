@@ -461,6 +461,36 @@ body.dark-theme .login-container p {
     font-weight: 600;
 }
 
+.move-buttons {
+    display: flex;
+    gap: 4px;
+    margin-left: auto;
+}
+
+.move-button {
+    min-width: 32px;
+    min-height: 28px;
+    border: 1px solid var(--input-border);
+    border-radius: 6px;
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: 15px;
+    cursor: pointer;
+}
+
+.move-button:hover {
+    background: var(--button-bg);
+    border-color: var(--button-bg);
+    color: white;
+}
+
+@media (pointer: coarse) {
+    .move-button {
+        min-width: 44px;
+        min-height: 44px;
+    }
+}
+
 .add-ticket-btn {
     background: var(--button-bg);
     color: white;
