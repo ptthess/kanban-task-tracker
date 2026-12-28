@@ -1,26 +1,38 @@
 import { createClient, type Session, type SupabaseClient, type User } from '@supabase/supabase-js';
-import { SUPABASE_CONFIG } from './config';
-import { requireButton, requireElement, requireInput, requireSelect, requireTextArea } from './dom';
-import { toAppError } from './errors';
-import { SAMPLE_KANBAN } from './sample-board';
+import { SUPABASE_CONFIG } from './config.ts';
 import {
+  actAsButton,
+  element,
+  requireButton,
+  requireDialog,
+  requireElement,
+  requireInput,
+  requireSelect,
+  requireTextArea
+} from './dom.ts';
+import { toAppError } from './errors.ts';
+import { isDueInRange } from './dates.ts';
+import { groupHistory, type HistoryPeriod } from './history.ts';
+import { cardsFromCsv, cardsFromJson, generateId } from './import-cards.ts';
+import { SAMPLE_KANBAN } from './sample-board.ts';
+import { TicketSync } from './ticket-sync.ts';
+import {
+  CATEGORIES,
   COLUMNS,
   type Board,
-  type CreateBoardOptions,
   type GuestState,
-  type HistoryItem,
   type Ticket,
   type TicketUpdates
-} from './types';
+} from './types.ts';
 
 const DEFAULT_BOARD_ID = 'default-board';
 const LAST_BOARD_STORAGE_KEY = 'kanban-last-board-id';
 const GUEST_STATE_KEY = 'kanban-guest-state';
+const TICKETS_PER_LOAD = 1000;
 
-declare global {
-  interface Window {
-    kanbanBoard: KanbanBoard;
-  }
+async function sha256Hex(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
 export class KanbanBoard {
@@ -31,14 +43,17 @@ export class KanbanBoard {
   filterStartDate: string | null = null;
   filterEndDate: string | null = null;
   supabase: SupabaseClient | null = null;
+  sync: TicketSync | null = null;
   user: User | null = null;
   isAuthorized = false;
   isGuest = false;
   guestTicketsByBoard: Record<string, Ticket[]> = {};
-  historyData: HistoryItem[] = [];
+  loadedBoardId: string | null = null;
+  openingBoards: Promise<void> | null = null;
+  statusTimer: number | undefined;
+  openedTicketForm = '';
 
   constructor() {
-    window.kanbanBoard = this;
     void this.init();
   }
 
@@ -56,10 +71,6 @@ export class KanbanBoard {
       !SUPABASE_CONFIG.url.includes('YOUR_PROJECT_REF') &&
       this.looksLikeAnonKey(SUPABASE_CONFIG.anonKey)
     );
-  }
-
-  cloneSampleKanban(): GuestState {
-    return JSON.parse(JSON.stringify(SAMPLE_KANBAN)) as GuestState;
   }
 
   async init(): Promise<void> {
@@ -86,6 +97,7 @@ export class KanbanBoard {
         flowType: 'pkce'
       }
     });
+    this.sync = new TicketSync(this.supabase);
 
     this.supabase.auth.onAuthStateChange(async (event, session) => {
       if (this.isGuest && event !== 'SIGNED_IN') return;
@@ -104,10 +116,16 @@ export class KanbanBoard {
 
   showAuthCallbackError(): void {
     const params = new URLSearchParams(window.location.search);
-    const error = params.get('error_description') || params.get('error');
-    if (error) {
-      this.showError(error.replace(/\+/g, ' '));
-    }
+    const error = params.get('error');
+    if (!error && !params.has('error_description')) return;
+    // Anyone can put text in a link, so none of it is shown on the sign-in page.
+    console.error('Sign-in failed:', error, params.get('error_description'));
+    this.showError(
+      error === 'access_denied'
+        ? 'Google sign-in was canceled or refused. Please try again.'
+        : 'Google sign-in did not finish. Please try again.'
+    );
+    this.clearAuthParamsFromUrl();
   }
 
   clearAuthParamsFromUrl(): void {
@@ -122,27 +140,41 @@ export class KanbanBoard {
   async handleAuthState(session: Session): Promise<void> {
     this.user = session.user;
     const userEmail = (this.user.email || '').trim().toLowerCase();
-    const allowedEmail = String(SUPABASE_CONFIG.allowedEmail || '').trim().toLowerCase();
 
-    if (!userEmail || userEmail !== allowedEmail) {
+    if (!userEmail || (await sha256Hex(userEmail)) !== SUPABASE_CONFIG.allowedEmailHash) {
       await this.supabase?.auth.signOut();
+      this.showLoginScreen();
       this.showError(
         userEmail
           ? `Signed in as ${userEmail}, which is not authorized to open saved boards. You can still try the sample board.`
           : 'This Google account is not authorized to open saved boards. You can still try the sample board.'
       );
-      this.showLoginScreen();
       return;
     }
 
     this.isGuest = false;
     this.isAuthorized = true;
     this.showApp();
+    // Supabase reports SIGNED_IN again each time the tab regains focus, and can report it
+    // together with INITIAL_SESSION. The first run is enough for both.
+    this.openingBoards ??= this.openSavedBoards().finally(() => {
+      this.openingBoards = null;
+    });
+    await this.openingBoards;
+  }
+
+  async openSavedBoards(): Promise<void> {
     await this.loadBoards();
     await this.loadData();
+    if (!this.isSignedIn()) return;
     this.renderBoardSelector();
     this.updateBoardTitle();
     this.renderBoard();
+  }
+
+  /** False once the user has logged out, also while a request from before that is still running. */
+  isSignedIn(): boolean {
+    return this.isAuthorized && !this.isGuest;
   }
 
   enterGuestMode(): void {
@@ -150,24 +182,18 @@ export class KanbanBoard {
     this.isAuthorized = true;
     this.user = null;
     this.loadGuestState();
-    const errorEl = document.getElementById('login-error');
-    if (errorEl) errorEl.style.display = 'none';
+    this.hideError();
     this.showApp();
     this.renderBoardSelector();
     this.updateBoardTitle();
     this.renderBoard();
-    this.updateDataStatus('Using this browser only');
+    this.updateDataStatus('');
   }
 
   exitGuestMode(): void {
     this.saveGuestState();
     this.isGuest = false;
     this.isAuthorized = false;
-    this.user = null;
-    this.tickets = [];
-    this.boards = [];
-    this.currentBoardId = null;
-    this.guestTicketsByBoard = {};
     this.showLoginScreen();
   }
 
@@ -181,7 +207,7 @@ export class KanbanBoard {
     }
 
     if (!state?.boards?.length) {
-      state = this.cloneSampleKanban();
+      state = structuredClone(SAMPLE_KANBAN);
     }
 
     this.boards = state.boards;
@@ -203,16 +229,50 @@ export class KanbanBoard {
       boards: this.boards,
       ticketsByBoard: this.guestTicketsByBoard
     };
-    localStorage.setItem(GUEST_STATE_KEY, JSON.stringify(state));
+    try {
+      localStorage.setItem(GUEST_STATE_KEY, JSON.stringify(state));
+      this.hideError();
+      this.updateDataStatus('Saved on this device', true);
+    } catch (error) {
+      console.error('Error saving the sample board:', error);
+      this.showError('Could not save in this browser: ' + toAppError(error).message);
+    }
   }
 
-  persist(): Promise<void> {
+  saveTickets(changed: Ticket[]): void {
     if (this.isGuest) {
       this.saveGuestState();
-      this.updateDataStatus('Saved on this device', true);
-      return Promise.resolve();
+      return;
     }
-    return this.saveData();
+    this.sync?.queueSave(changed);
+    void this.sendChanges();
+  }
+
+  async sendChanges(): Promise<void> {
+    if (!this.sync) return;
+    try {
+      await this.sync.flush();
+      if (!this.isSignedIn() || this.sync.hasPending) return;
+      if (this.loadedBoardId !== this.currentBoardId) {
+        // Loading failed before, so most cards are missing. Saving works again, so try once more.
+        await this.loadData();
+        this.renderBoard();
+        return;
+      }
+      this.hideError();
+      this.updateDataStatus('✓ Saved to Supabase', true);
+    } catch (error) {
+      console.error('Error saving data:', error);
+      const appError = toAppError(error);
+      const reason =
+        appError.code === '42501' || appError.message.includes('permission')
+          ? 'Permission denied. Please check that your email matches the authorized email and that RLS policies are set up correctly.'
+          : 'Failed to save data: ' + appError.message;
+      this.updateDataStatus('Not saved');
+      this.showError(
+        this.sync.hasPending ? `${reason} The next change you make will try again.` : reason
+      );
+    }
   }
 
   showLoginScreen(): void {
@@ -220,15 +280,29 @@ export class KanbanBoard {
     requireElement('app-container').style.display = 'none';
     this.isAuthorized = false;
     this.isGuest = false;
+    this.user = null;
+    // Leave nothing of the boards behind in the page for whoever uses it next.
+    this.tickets = [];
+    this.boards = [];
+    this.currentBoardId = null;
+    this.loadedBoardId = null;
+    this.guestTicketsByBoard = {};
+    this.renderBoard();
+    this.renderBoardSelector();
+    this.updateBoardTitle();
+    this.openTicketModal();
+    requireElement('history-content').replaceChildren();
+    this.closeModal();
+    this.closeHistoryModal();
     const logoutBtn = document.getElementById('logout-btn');
-    if (logoutBtn) logoutBtn.textContent = 'Logout';
+    if (logoutBtn) logoutBtn.textContent = 'Log out';
     const emailEl = document.getElementById('user-email');
     if (emailEl) emailEl.textContent = '';
   }
 
   showApp(): void {
     requireElement('login-screen').style.display = 'none';
-    requireElement('app-container').style.display = 'block';
+    requireElement('app-container').style.display = 'flex';
     const emailEl = document.getElementById('user-email');
     const logoutBtn = document.getElementById('logout-btn');
     if (this.isGuest) {
@@ -236,21 +310,25 @@ export class KanbanBoard {
       if (logoutBtn) logoutBtn.textContent = 'Exit sample';
     } else if (this.user) {
       if (emailEl) emailEl.textContent = this.user.email ?? '';
-      if (logoutBtn) logoutBtn.textContent = 'Logout';
+      if (logoutBtn) logoutBtn.textContent = 'Log out';
     }
   }
 
+  /** Shows the message on whichever screen is open. */
   showError(message: string): void {
-    const errorEl = document.getElementById('login-error');
-    if (errorEl) {
-      errorEl.textContent = message;
-      errorEl.style.display = 'block';
-    } else {
-      alert(message);
-    }
+    const errorEl = requireElement(this.isAuthorized ? 'app-error' : 'login-error');
+    errorEl.textContent = message;
+    errorEl.style.display = 'block';
+  }
+
+  hideError(): void {
+    requireElement('app-error').style.display = 'none';
+    requireElement('login-error').style.display = 'none';
   }
 
   setupEventListeners(): void {
+    this.setupDragAndDrop();
+
     requireButton('google-login-btn').addEventListener('click', () => {
       void this.signInWithGoogle();
     });
@@ -267,16 +345,25 @@ export class KanbanBoard {
       });
     });
 
-    requireElement('close-modal').addEventListener('click', () => this.closeModal());
-    requireButton('cancel-ticket').addEventListener('click', () => this.closeModal());
-    requireButton('save-ticket').addEventListener('click', () => this.saveTicket());
+    requireElement('close-modal').addEventListener('click', () => this.dismissModal());
+    requireButton('cancel-ticket').addEventListener('click', () => this.dismissModal());
+    requireDialog('ticket-modal').addEventListener('cancel', (e) => {
+      e.preventDefault();
+      this.dismissModal();
+    });
+    requireElement('ticket-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      this.saveTicket();
+    });
+    requireInput('ticket-title').addEventListener('input', () => this.showTitleError(false));
     requireButton('delete-ticket').addEventListener('click', () => this.deleteTicket());
 
-    requireButton('apply-filter').addEventListener('click', () => this.applyFilter());
+    requireInput('filter-start-date').addEventListener('change', () => this.applyFilter());
+    requireInput('filter-end-date').addEventListener('change', () => this.applyFilter());
     requireButton('clear-filter').addEventListener('click', () => this.clearFilter());
 
     requireButton('update-history-btn').addEventListener('click', () => {
-      void this.openHistoryModal();
+      this.openHistoryModal();
     });
     requireElement('close-history-modal').addEventListener('click', () => this.closeHistoryModal());
     requireButton('close-history-btn').addEventListener('click', () => this.closeHistoryModal());
@@ -288,6 +375,23 @@ export class KanbanBoard {
       if ((e.target as HTMLElement).id === 'history-modal') {
         this.closeHistoryModal();
       }
+    });
+
+    const toolsToggle = requireButton('tools-toggle');
+    toolsToggle.addEventListener('click', () => {
+      const isOpen = requireElement('header-tools').classList.toggle('open');
+      toolsToggle.setAttribute('aria-expanded', String(isOpen));
+    });
+
+    const fileMenu = requireElement('file-menu') as HTMLDetailsElement;
+    document.addEventListener('click', (e) => {
+      const isSummary = (e.target as HTMLElement).closest('#file-menu summary');
+      if (!isSummary) fileMenu.open = false;
+    });
+    fileMenu.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape') return;
+      fileMenu.open = false;
+      fileMenu.querySelector('summary')?.focus();
     });
 
     requireButton('import-csv').addEventListener('click', () => {
@@ -315,7 +419,7 @@ export class KanbanBoard {
 
     requireElement('ticket-modal').addEventListener('click', (e) => {
       if ((e.target as HTMLElement).id === 'ticket-modal') {
-        this.closeModal();
+        this.dismissModal();
       }
     });
   }
@@ -344,9 +448,20 @@ export class KanbanBoard {
       this.exitGuestMode();
       return;
     }
+    if (this.sync?.hasPending) {
+      await this.sync.flush().catch((err) => console.error('Error saving before logout:', err));
+      if (
+        this.sync.hasPending &&
+        !confirm('Your latest changes could not be saved. Log out and lose them?')
+      ) {
+        return;
+      }
+    }
     if (this.supabase) {
       await this.supabase.auth.signOut();
+      this.sync = new TicketSync(this.supabase);
     }
+    this.hideError();
     this.showLoginScreen();
   }
 
@@ -381,7 +496,7 @@ export class KanbanBoard {
     const canDelete = this.boards.length > 1;
     deleteBtn.disabled = !canDelete;
     deleteBtn.title = canDelete
-      ? 'Delete this project board and all its cards'
+      ? 'Delete this board and all its cards'
       : 'Cannot delete the last board';
   }
 
@@ -415,6 +530,7 @@ export class KanbanBoard {
         .select('*')
         .order('created_at', { ascending: true });
 
+      if (!this.isSignedIn()) return;
       if (error) {
         if (
           error.code === '42501' ||
@@ -447,9 +563,11 @@ export class KanbanBoard {
       }));
 
       if (this.boards.length === 0) {
-        await this.createBoard('My Board', DEFAULT_BOARD_ID, { select: true, silent: true });
+        await this.createBoard('My Board', DEFAULT_BOARD_ID, true);
         return;
       }
+
+      if (this.getCurrentBoard()) return;
 
       const savedBoardId = localStorage.getItem(LAST_BOARD_STORAGE_KEY);
       const savedExists = Boolean(savedBoardId && this.boards.some((b) => b.id === savedBoardId));
@@ -457,8 +575,6 @@ export class KanbanBoard {
     } catch (error) {
       console.error('Error loading boards:', error);
       this.showError('Failed to load boards: ' + toAppError(error).message);
-      this.boards = [];
-      this.currentBoardId = null;
     }
   }
 
@@ -485,6 +601,7 @@ export class KanbanBoard {
     localStorage.setItem(LAST_BOARD_STORAGE_KEY, boardId);
     this.clearFilter(false);
     await this.loadData();
+    if (this.currentBoardId !== boardId) return;
     this.updateBoardTitle();
     this.renderBoardSelector();
     this.renderBoard();
@@ -493,21 +610,20 @@ export class KanbanBoard {
   async createBoard(
     name: string,
     forcedId: string | null = null,
-    options: CreateBoardOptions = {}
-  ): Promise<Board | null> {
-    const { select = true, silent = false } = options;
+    silent = false
+  ): Promise<void> {
     const trimmed = (name || '').trim();
     if (!trimmed) {
       if (!silent) alert('Please enter a board name.');
-      return null;
+      return;
     }
     if (this.boardNameExists(trimmed)) {
       if (!silent) alert('A board with that name already exists.');
-      return null;
+      return;
     }
 
     const board: Board = {
-      id: forcedId || this.generateId(),
+      id: forcedId || generateId(),
       name: trimmed,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString()
@@ -515,7 +631,7 @@ export class KanbanBoard {
 
     try {
       if (!this.isGuest) {
-        if (!this.supabase) return null;
+        if (!this.supabase) return;
         const { error } = await this.supabase.from('boards').insert({
           id: board.id,
           name: board.name
@@ -530,50 +646,46 @@ export class KanbanBoard {
         (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
       );
 
-      if (select) {
-        this.currentBoardId = board.id;
-        if (this.isGuest) {
-          this.tickets = this.guestTicketsByBoard[board.id] || [];
-          this.saveGuestState();
-        } else {
-          localStorage.setItem(LAST_BOARD_STORAGE_KEY, board.id);
-          this.tickets = [];
-        }
-        this.clearFilter(false);
-        this.renderBoardSelector();
-        this.updateBoardTitle();
-        this.renderBoard();
+      this.currentBoardId = board.id;
+      if (this.isGuest) {
+        this.tickets = this.guestTicketsByBoard[board.id] || [];
+        this.saveGuestState();
+      } else {
+        localStorage.setItem(LAST_BOARD_STORAGE_KEY, board.id);
+        this.tickets = [];
       }
-
-      return board;
+      this.loadedBoardId = board.id;
+      this.clearFilter(false);
+      this.renderBoardSelector();
+      this.updateBoardTitle();
+      this.renderBoard();
     } catch (error) {
       console.error('Error creating board:', error);
-      if (!silent) this.showError('Failed to create board: ' + toAppError(error).message);
-      return null;
+      this.showError('Failed to create board: ' + toAppError(error).message);
     }
   }
 
   promptCreateBoard(): void {
     if (!this.isAuthorized) return;
-    const name = prompt('Enter a name for the new project board:');
+    const name = prompt('Name of the new board:');
     if (name === null) return;
     void this.createBoard(name);
   }
 
-  async renameBoard(boardId: string, name: string): Promise<boolean> {
+  async renameBoard(boardId: string, name: string): Promise<void> {
     const trimmed = (name || '').trim();
     if (!trimmed) {
       alert('Please enter a board name.');
-      return false;
+      return;
     }
     if (this.boardNameExists(trimmed, boardId)) {
       alert('A board with that name already exists.');
-      return false;
+      return;
     }
 
     try {
       if (!this.isGuest) {
-        if (!this.supabase) return false;
+        if (!this.supabase) return;
         const { error } = await this.supabase
           .from('boards')
           .update({ name: trimmed })
@@ -592,11 +704,9 @@ export class KanbanBoard {
         this.updateBoardTitle();
       }
       if (this.isGuest) this.saveGuestState();
-      return true;
     } catch (error) {
       console.error('Error renaming board:', error);
       this.showError('Failed to rename board: ' + toAppError(error).message);
-      return false;
     }
   }
 
@@ -604,28 +714,29 @@ export class KanbanBoard {
     if (!this.isAuthorized || !this.currentBoardId) return;
     const board = this.getCurrentBoard();
     if (!board) return;
-    const name = prompt('Rename project board:', board.name);
+    const name = prompt('New name for this board:', board.name);
     if (name === null) return;
     void this.renameBoard(this.currentBoardId, name);
   }
 
-  async deleteBoard(boardId: string): Promise<boolean> {
+  async deleteBoard(boardId: string): Promise<void> {
     if (this.boards.length <= 1) {
       alert('You cannot delete the last board.');
-      return false;
+      return;
     }
 
     const board = this.boards.find((b) => b.id === boardId);
-    if (!board) return false;
+    if (!board) return;
 
     try {
       if (!this.isGuest) {
-        if (!this.supabase) return false;
+        if (!this.supabase) return;
         const { error } = await this.supabase
           .from('boards')
           .delete()
           .eq('id', boardId);
         if (error) throw error;
+        this.sync?.forgetBoard(boardId);
       } else {
         delete this.guestTicketsByBoard[boardId];
       }
@@ -634,13 +745,13 @@ export class KanbanBoard {
 
       if (this.currentBoardId === boardId) {
         this.currentBoardId = this.boards[0].id;
+        this.clearFilter(false);
         if (this.isGuest) {
           this.tickets = this.guestTicketsByBoard[this.currentBoardId] || [];
           this.guestTicketsByBoard[this.currentBoardId] = this.tickets;
           this.saveGuestState();
         } else {
           localStorage.setItem(LAST_BOARD_STORAGE_KEY, this.currentBoardId);
-          this.clearFilter(false);
           await this.loadData();
         }
       } else if (this.isGuest) {
@@ -650,11 +761,9 @@ export class KanbanBoard {
       this.renderBoardSelector();
       this.updateBoardTitle();
       this.renderBoard();
-      return true;
     } catch (error) {
       console.error('Error deleting board:', error);
       this.showError('Failed to delete board: ' + toAppError(error).message);
-      return false;
     }
   }
 
@@ -676,165 +785,63 @@ export class KanbanBoard {
   }
 
   async loadData(): Promise<void> {
-    if (!this.isAuthorized || !this.currentBoardId) return;
-    if (this.isGuest) return;
-    if (!this.supabase) return;
+    const boardId = this.currentBoardId;
+    const { supabase, sync } = this;
+    if (!this.isSignedIn() || !boardId || !supabase || !sync) return;
+    const isStale = () => !this.isSignedIn() || this.currentBoardId !== boardId;
 
     try {
-      const { data, error } = await this.supabase
-        .from('tickets')
-        .select('*')
-        .eq('board_id', this.currentBoardId)
-        .order('created_at', { ascending: true });
+      let loaded: Ticket[];
+      let revision: number;
+      do {
+        // A failed save is already reported, and its changes are put back on top below.
+        await sync.flush().catch(() => undefined);
+        revision = sync.revision;
+        loaded = await this.fetchTickets(supabase, boardId);
+        if (isStale()) return;
+      } while (sync.revision !== revision);
 
-      if (error) {
-        if (error.code === 'PGRST116') {
-          this.showError('Database table not found. Please run the SQL schema in Supabase SQL Editor.');
-          console.error('Table "tickets" does not exist. Run scripts/database_schema.sql');
-          return;
-        }
-        throw error;
-      }
-
-      this.tickets = (data || []).map((ticket: {
-        id: string;
-        board_id: string;
-        title: string;
-        description: string | null;
-        category: string | null;
-        due_date: string | null;
-        column_name: string | null;
-        created_at: string;
-        updated_at: string;
-      }) => ({
-        id: ticket.id,
-        boardId: ticket.board_id,
-        title: ticket.title,
-        description: ticket.description || '',
-        category: ticket.category || 'Task',
-        dueDate: ticket.due_date ? new Date(ticket.due_date).toISOString() : null,
-        column: ticket.column_name || 'ideas',
-        createdAt: ticket.created_at,
-        updatedAt: ticket.updated_at
-      }));
-
+      this.tickets = sync.applyPending(boardId, loaded);
+      this.loadedBoardId = boardId;
+      if (!sync.hasPending) this.hideError();
       this.updateDataStatus('Data loaded from Supabase');
     } catch (error) {
+      if (isStale()) return;
       console.error('Error loading data:', error);
       this.showError('Failed to load data: ' + toAppError(error).message);
-      this.tickets = [];
+      // Reloading the open board keeps what is there. Cards of another board must not stay.
+      if (this.loadedBoardId !== boardId) this.tickets = [];
     }
   }
 
-  async saveData(): Promise<void> {
-    if (!this.isAuthorized) {
-      console.error('Cannot save: User not authorized');
-      return;
-    }
-
-    if (!this.currentBoardId) {
-      console.error('Cannot save: No board selected');
-      return;
-    }
-
-    if (this.isGuest) {
-      this.saveGuestState();
-      this.updateDataStatus('Saved on this device', true);
-      return;
-    }
-
-    if (!this.supabase) return;
-
-    const {
-      data: { session }
-    } = await this.supabase.auth.getSession();
-    if (!session) {
-      console.error('Cannot save: No active session');
-      this.showError('Session expired. Please sign in again.');
-      return;
-    }
-
-    try {
-      if (this.tickets.length === 0) {
-        const { error: deleteError } = await this.supabase
-          .from('tickets')
-          .delete()
-          .eq('board_id', this.currentBoardId);
-
-        if (deleteError && deleteError.code !== 'PGRST116') {
-          console.error('Delete error:', deleteError);
-          throw deleteError;
-        }
-        this.updateDataStatus('✓ Saved to Supabase', true);
-        return;
-      }
-
-      const ticketsToUpsert = this.tickets.map((ticket) => ({
-        id: ticket.id,
-        board_id: this.currentBoardId,
-        title: ticket.title,
-        description: ticket.description || null,
-        category: ticket.category || 'Task',
-        due_date: ticket.dueDate ? new Date(ticket.dueDate).toISOString() : null,
-        column_name: ticket.column || 'ideas'
-      }));
-
-      const { data: existingTickets, error: fetchError } = await this.supabase
+  async fetchTickets(supabase: SupabaseClient, boardId: string): Promise<Ticket[]> {
+    const tickets: Ticket[] = [];
+    // Supabase returns a limited number of rows per request.
+    for (;;) {
+      const { data, error } = await supabase
         .from('tickets')
-        .select('id')
-        .eq('board_id', this.currentBoardId);
+        .select('*')
+        .eq('board_id', boardId)
+        .order('created_at', { ascending: true })
+        .order('id', { ascending: true })
+        .range(tickets.length, tickets.length + TICKETS_PER_LOAD - 1);
+      if (error) throw error;
 
-      if (fetchError && fetchError.code !== 'PGRST116') {
-        console.error('Fetch error:', fetchError);
-        throw fetchError;
+      for (const row of data) {
+        tickets.push({
+          id: row.id,
+          boardId: row.board_id,
+          title: row.title,
+          description: row.description || '',
+          category: row.category || 'Task',
+          dueDate: row.due_date ? new Date(row.due_date).toISOString() : null,
+          column: row.column_name || 'ideas',
+          createdAt: row.created_at,
+          updatedAt: row.updated_at
+        });
       }
-
-      const existingIds = new Set((existingTickets || []).map((t: { id: string }) => t.id));
-      const currentIds = new Set(this.tickets.map((t) => t.id));
-
-      const idsToDelete = Array.from(existingIds).filter((id) => !currentIds.has(id));
-      if (idsToDelete.length > 0) {
-        const { error: deleteError } = await this.supabase
-          .from('tickets')
-          .delete()
-          .in('id', idsToDelete)
-          .eq('board_id', this.currentBoardId);
-
-        if (deleteError) {
-          console.error('Delete error:', deleteError);
-          throw deleteError;
-        }
-      }
-
-      const { error: upsertError } = await this.supabase
-        .from('tickets')
-        .upsert(ticketsToUpsert, { onConflict: 'id' });
-
-      if (upsertError) {
-        console.error('Upsert error:', upsertError);
-        console.error('Error details:', JSON.stringify(upsertError, null, 2));
-        throw upsertError;
-      }
-
-      this.updateDataStatus('✓ Saved to Supabase', true);
-    } catch (error) {
-      const appError = toAppError(error);
-      console.error('Error saving data:', error);
-      console.error('Error code:', appError.code);
-      console.error('Error message:', appError.message);
-      console.error('Error details:', error);
-
-      let errorMessage = 'Failed to save data: ' + appError.message;
-      if (appError.code === '42501' || appError.message?.includes('permission')) {
-        errorMessage =
-          'Permission denied. Please check that your email matches the authorized email and that RLS policies are set up correctly.';
-      }
-      this.showError(errorMessage);
+      if (data.length < TICKETS_PER_LOAD) return tickets;
     }
-  }
-
-  generateId(): string {
-    return Date.now().toString(36) + Math.random().toString(36).substr(2);
   }
 
   createTicket(
@@ -843,9 +850,9 @@ export class KanbanBoard {
     category: string,
     dueDate: string | null,
     column: string
-  ): Ticket {
+  ): void {
     const ticket: Ticket = {
-      id: this.generateId(),
+      id: generateId(),
       boardId: this.currentBoardId,
       title: title || 'Untitled Ticket',
       description: description || '',
@@ -856,56 +863,53 @@ export class KanbanBoard {
       updatedAt: new Date().toISOString()
     };
     this.tickets.push(ticket);
-    this.persist().catch((err) => console.error('Error saving after create:', err));
-    return ticket;
+    this.saveTickets([ticket]);
   }
 
-  updateTicket(id: string, updates: TicketUpdates): Ticket | null {
+  updateTicket(id: string, updates: TicketUpdates): void {
     const ticket = this.tickets.find((t) => t.id === id);
-    if (ticket) {
-      Object.assign(ticket, updates);
-      ticket.updatedAt = new Date().toISOString();
-      this.persist().catch((err) => console.error('Error saving after update:', err));
-      return ticket;
-    }
-    return null;
+    if (!ticket) return;
+    Object.assign(ticket, updates, { updatedAt: new Date().toISOString() });
+    this.saveTickets([ticket]);
   }
 
   deleteTicketById(id: string): void {
     this.tickets = this.tickets.filter((t) => t.id !== id);
-    this.persist().catch((err) => console.error('Error saving after delete:', err));
+    if (this.isGuest) {
+      this.saveGuestState();
+      return;
+    }
+    this.sync?.queueDelete(id);
+    void this.sendChanges();
   }
 
-  moveTicket(id: string, newColumn: string): Ticket | null {
-    const ticket = this.tickets.find((t) => t.id === id);
-    if (ticket) {
-      ticket.column = newColumn;
-      ticket.updatedAt = new Date().toISOString();
-      this.persist().catch((err) => console.error('Error saving after move:', err));
-      return ticket;
-    }
-    return null;
+  renderFilterSummary(): void {
+    const { filterStartDate: start, filterEndDate: end } = this;
+    const summary = requireElement('filter-summary');
+    summary.hidden = !start && !end;
+    requireButton('clear-filter').disabled = summary.hidden;
+    if (summary.hidden) return;
+
+    const shown = this.tickets.filter((t) => isDueInRange(t.dueDate, start, end)).length;
+    summary.textContent =
+      start && end && start > end
+        ? 'The first date is after the second one, so no card can match.'
+        : `Showing ${shown} of ${this.tickets.length} cards. Cards due on other days or without a due date are hidden.`;
   }
 
   renderBoard(): void {
+    const isFiltered = Boolean(this.filterStartDate || this.filterEndDate);
+    this.renderFilterSummary();
+    const focusedId = document.activeElement?.closest<HTMLElement>('.ticket')?.dataset.ticketId;
+
     COLUMNS.forEach((column) => {
       const container = requireElement(`tickets-${column}`);
       container.innerHTML = '';
 
-      let tickets = this.tickets.filter((t) => t.column === column);
-
-      if (this.filterStartDate || this.filterEndDate) {
-        tickets = tickets.filter((ticket) => {
-          if (!ticket.dueDate) return false;
-          const dueDate = new Date(ticket.dueDate);
-          const start = this.filterStartDate ? new Date(this.filterStartDate) : null;
-          const end = this.filterEndDate ? new Date(this.filterEndDate) : null;
-
-          if (start && dueDate < start) return false;
-          if (end && dueDate > end) return false;
-          return true;
-        });
-      }
+      const tickets = this.tickets.filter(
+        (t) =>
+          t.column === column && isDueInRange(t.dueDate, this.filterStartDate, this.filterEndDate)
+      );
 
       tickets.forEach((ticket) => {
         const ticketElement = this.createTicketElement(ticket);
@@ -913,10 +917,24 @@ export class KanbanBoard {
       });
 
       const count = this.tickets.filter((t) => t.column === column).length;
-      requireElement(`count-${column}`).textContent = String(count);
+      requireElement(`count-${column}`).textContent = isFiltered
+        ? `${tickets.length} of ${count}`
+        : String(count);
+
+      if (tickets.length === 0) {
+        const hint = isFiltered && count > 0
+          ? 'No cards due in this range.'
+          : 'No cards yet. Add one below or move one here.';
+        container.append(element('p', 'empty-column', hint));
+      }
     });
 
-    this.setupDragAndDrop();
+    // The cards were just replaced, so keyboard users would lose their place.
+    if (focusedId) {
+      document
+        .querySelector<HTMLElement>(`[data-ticket-id="${CSS.escape(focusedId)}"] .ticket-title`)
+        ?.focus();
+    }
   }
 
   createTicketElement(ticket: Ticket): HTMLDivElement {
@@ -928,28 +946,26 @@ export class KanbanBoard {
     const title = document.createElement('div');
     title.className = 'ticket-title';
     title.textContent = ticket.title;
+    actAsButton(title);
 
     const meta = document.createElement('div');
     meta.className = 'ticket-meta';
 
     if (ticket.category) {
-      const label = document.createElement('span');
-      label.className = `ticket-label ${ticket.category.toLowerCase()}`;
-      label.textContent = ticket.category;
-      meta.appendChild(label);
+      meta.appendChild(this.createCategoryLabel(ticket.category));
     }
 
     if (ticket.dueDate) {
       const dueDate = document.createElement('span');
       dueDate.className = 'ticket-due-date';
       const date = new Date(ticket.dueDate);
-      const now = new Date();
-      if (date < now && ticket.column !== 'done') {
-        dueDate.classList.add('overdue');
-      }
-      dueDate.textContent = this.formatDateShort(date);
+      const isOverdue = date < new Date() && ticket.column !== 'done';
+      dueDate.classList.toggle('overdue', isOverdue);
+      dueDate.textContent = `${isOverdue ? 'Overdue:' : 'Due'} ${this.formatDateShort(date)}`;
       meta.appendChild(dueDate);
     }
+
+    meta.appendChild(this.createMoveButtons(ticket));
 
     div.appendChild(title);
     div.appendChild(meta);
@@ -961,50 +977,77 @@ export class KanbanBoard {
     return div;
   }
 
-  formatDate(date: Date): string {
-    const options: Intl.DateTimeFormatOptions = {
-      month: 'short',
-      day: 'numeric',
-      year: 'numeric',
-      hour: 'numeric',
-      minute: '2-digit'
-    };
-    return date.toLocaleDateString('en-US', options);
+  /** Dragging does not work on touch screens or from the keyboard. */
+  createMoveButtons(ticket: Ticket): HTMLElement {
+    const buttons = element('span', 'move-buttons');
+    const index = COLUMNS.findIndex((column) => column === ticket.column);
+
+    for (const [step, arrow] of [[-1, '←'], [1, '→']] as const) {
+      const column = COLUMNS[index + step];
+      if (!column) continue;
+      const button = element('button', 'move-button', arrow) as HTMLButtonElement;
+      button.type = 'button';
+      button.dataset.step = String(step);
+      button.title = `Move to ${document.querySelector(`[data-column="${column}"] h2`)?.textContent}`;
+      button.setAttribute('aria-label', button.title);
+      button.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.updateTicket(ticket.id, { column });
+        this.renderBoard();
+        // Keep the same arrow focused, so that a card can be moved on right away.
+        const card = document.querySelector(`[data-ticket-id="${CSS.escape(ticket.id)}"]`);
+        const next =
+          card?.querySelector<HTMLElement>(`[data-step="${step}"]`) ??
+          card?.querySelector<HTMLElement>('.ticket-title');
+        next?.focus();
+      });
+      buttons.append(button);
+    }
+    return buttons;
   }
 
   formatDateShort(date: Date): string {
     const options: Intl.DateTimeFormatOptions = {
       month: 'short',
-      day: 'numeric'
+      day: 'numeric',
+      year: date.getFullYear() === new Date().getFullYear() ? undefined : 'numeric'
     };
     return date.toLocaleDateString('en-US', options);
   }
 
   openTicketModal(ticketId: string | null = null, defaultColumn: string | null = null): void {
-    const modal = requireElement('ticket-modal');
-    modal.classList.add('active');
+    const ticket = ticketId ? this.tickets.find((t) => t.id === ticketId) : null;
+    if (ticketId && !ticket) return;
 
-    if (ticketId) {
-      const ticket = this.tickets.find((t) => t.id === ticketId);
-      if (ticket) {
-        this.currentTicketId = ticketId;
-        requireInput('ticket-title').value = ticket.title;
-        requireTextArea('ticket-description').value = ticket.description || '';
-        requireSelect('ticket-category').value = ticket.category || 'Task';
-        requireSelect('ticket-column').value = ticket.column;
+    const categorySelect = requireSelect('ticket-category');
+    categorySelect.querySelector('[data-imported]')?.remove();
+    requireDialog('ticket-modal').showModal();
 
-        if (ticket.dueDate) {
-          const date = new Date(ticket.dueDate);
-          const localDateTime = new Date(date.getTime() - date.getTimezoneOffset() * 60000)
-            .toISOString()
-            .slice(0, 16);
-          requireInput('ticket-due-date').value = localDateTime;
-        } else {
-          requireInput('ticket-due-date').value = '';
-        }
-
-        requireButton('delete-ticket').style.display = 'block';
+    requireElement('modal-title').textContent = ticket ? 'Edit card' : 'New card';
+    if (ticket) {
+      this.currentTicketId = ticket.id;
+      requireInput('ticket-title').value = ticket.title;
+      requireTextArea('ticket-description').value = ticket.description || '';
+      // An imported card can have a category of its own, which saving must not change.
+      if (![...categorySelect.options].some((option) => option.value === ticket.category)) {
+        const option = new Option(ticket.category, ticket.category);
+        option.dataset.imported = '';
+        categorySelect.add(option);
       }
+      categorySelect.value = ticket.category;
+      requireSelect('ticket-column').value = ticket.column;
+
+      if (ticket.dueDate) {
+        const date = new Date(ticket.dueDate);
+        const localDateTime = new Date(date.getTime() - date.getTimezoneOffset() * 60000)
+          .toISOString()
+          .slice(0, 16);
+        requireInput('ticket-due-date').value = localDateTime;
+      } else {
+        requireInput('ticket-due-date').value = '';
+      }
+
+      requireButton('delete-ticket').style.display = 'block';
     } else {
       this.currentTicketId = null;
       requireInput('ticket-title').value = '';
@@ -1013,17 +1056,45 @@ export class KanbanBoard {
       requireSelect('ticket-column').value = defaultColumn || 'ideas';
       requireInput('ticket-due-date').value = '';
       requireButton('delete-ticket').style.display = 'none';
+      requireInput('ticket-title').focus();
     }
+
+    this.showTitleError(false);
+    requireElement('ticket-form').querySelector('.modal-body')!.scrollTop = 0;
+    this.openedTicketForm = this.readTicketForm();
+  }
+
+  readTicketForm(): string {
+    return JSON.stringify([
+      requireInput('ticket-title').value,
+      requireTextArea('ticket-description').value,
+      requireSelect('ticket-category').value,
+      requireSelect('ticket-column').value,
+      requireInput('ticket-due-date').value
+    ]);
+  }
+
+  showTitleError(show: boolean): void {
+    requireElement('ticket-title-error').hidden = !show;
+    requireInput('ticket-title').setAttribute('aria-invalid', String(show));
+  }
+
+  /** Closes the card without saving, after asking when that would lose something. */
+  dismissModal(): void {
+    if (this.readTicketForm() !== this.openedTicketForm && !confirm('Discard your changes to this card?')) {
+      return;
+    }
+    this.closeModal();
   }
 
   closeModal(): void {
-    requireElement('ticket-modal').classList.remove('active');
+    requireDialog('ticket-modal').close();
     this.currentTicketId = null;
   }
 
   saveTicket(): void {
     if (!this.currentBoardId) {
-      alert('No project board selected.');
+      alert('No board selected.');
       return;
     }
 
@@ -1035,7 +1106,8 @@ export class KanbanBoard {
     const dueDate = dueDateInput ? new Date(dueDateInput).toISOString() : null;
 
     if (!title) {
-      alert('Please enter a title for the ticket');
+      this.showTitleError(true);
+      requireInput('ticket-title').focus();
       return;
     }
 
@@ -1056,32 +1128,32 @@ export class KanbanBoard {
   }
 
   deleteTicket(): void {
-    if (this.currentTicketId && confirm('Are you sure you want to delete this ticket?')) {
+    if (this.currentTicketId && confirm('Delete this card? This cannot be undone.')) {
       this.deleteTicketById(this.currentTicketId);
       this.closeModal();
       this.renderBoard();
     }
   }
 
+  /** Runs once: the columns stay, and card events are handled by the board around them. */
   setupDragAndDrop(): void {
-    const tickets = document.querySelectorAll<HTMLElement>('.ticket');
-    const containers = document.querySelectorAll<HTMLElement>('.tickets-container');
+    const board = requireElement('kanban-board');
 
-    tickets.forEach((ticket) => {
-      ticket.addEventListener('dragstart', (e) => {
-        if (!e.dataTransfer) return;
-        e.dataTransfer.effectAllowed = 'move';
-        e.dataTransfer.setData('text/html', ticket.outerHTML);
-        e.dataTransfer.setData('ticket-id', ticket.dataset.ticketId || '');
-        ticket.classList.add('dragging');
-      });
-
-      ticket.addEventListener('dragend', () => {
-        ticket.classList.remove('dragging');
-      });
+    board.addEventListener('dragstart', (e) => {
+      // Dragging selected text has a text node as its target.
+      const ticket = e.target instanceof Element && e.target.closest<HTMLElement>('.ticket');
+      if (!ticket || !e.dataTransfer) return;
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/html', ticket.outerHTML);
+      e.dataTransfer.setData('ticket-id', ticket.dataset.ticketId || '');
+      ticket.classList.add('dragging');
     });
 
-    containers.forEach((container) => {
+    board.addEventListener('dragend', (e) => {
+      if (e.target instanceof Element) e.target.closest('.ticket')?.classList.remove('dragging');
+    });
+
+    document.querySelectorAll<HTMLElement>('.tickets-container').forEach((container) => {
       container.addEventListener('dragover', (e) => {
         e.preventDefault();
         if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
@@ -1099,8 +1171,10 @@ export class KanbanBoard {
         const ticketId = e.dataTransfer?.getData('ticket-id');
         const column = container.closest('.column')?.getAttribute('data-column');
         if (!ticketId || !column) return;
+        // Dropped where it was. Saving would put a finished card under today in the history.
+        if (this.tickets.find((t) => t.id === ticketId)?.column === column) return;
 
-        this.moveTicket(ticketId, column);
+        this.updateTicket(ticketId, { column });
         this.renderBoard();
       });
     });
@@ -1135,119 +1209,19 @@ export class KanbanBoard {
     reader.onload = (e) => {
       const text = e.target?.result;
       if (typeof text !== 'string') return;
-      this.parseCSV(text);
+      const cards = cardsFromCsv(text, this.currentBoardId, this.tickets);
+      this.addImportedCards(cards);
+      alert(`Imported ${cards.length} cards from CSV`);
       input.value = '';
     };
     reader.readAsText(file);
   }
 
-  parseCSV(csvText: string): void {
-    const lines = csvText.split('\n');
-    if (lines.length < 2) return;
-
-    const headerLine = lines[0].trim();
-    const headers = this.parseCSVLine(headerLine).map((h) => h.trim());
-    const importedTickets: Ticket[] = [];
-
-    for (let i = 1; i < lines.length; i++) {
-      const line = lines[i].trim();
-      if (!line) continue;
-
-      const values = this.parseCSVLine(line);
-      if (values.length < headers.length) continue;
-
-      const row: Record<string, string> = {};
-      headers.forEach((header, index) => {
-        row[header] = values[index] || '';
-      });
-
-      const cardName = row['Card Name'] || '';
-      const cardDescription = row['Card Description'] || '';
-      const labels = row['Labels'] || '';
-      const dueDate = row['Due Date'] || '';
-      const listName = row['List Name'] || '';
-
-      if (!cardName) continue;
-
-      let category = 'Task';
-      if (labels) {
-        const categoryMatch = labels.match(/^(\w+)\s*\(/);
-        if (categoryMatch) {
-          category = categoryMatch[1];
-        }
-      }
-
-      let column = 'ideas';
-      if (listName === 'Ideas') {
-        column = 'ideas';
-      } else if (listName === 'Backlog (Accepted Ideas)') {
-        column = 'backlog';
-      } else if (listName === 'In Progress') {
-        column = 'in-progress';
-      } else if (listName === 'Done') {
-        column = 'done';
-      }
-
-      let parsedDueDate: string | null = null;
-      if (dueDate) {
-        const date = new Date(dueDate);
-        if (!isNaN(date.getTime())) {
-          parsedDueDate = date.toISOString();
-        }
-      }
-
-      const existingTicket = this.tickets.find(
-        (t) => t.title.toLowerCase() === cardName.toLowerCase()
-      );
-
-      if (!existingTicket) {
-        importedTickets.push({
-          id: this.generateId(),
-          boardId: this.currentBoardId,
-          title: cardName,
-          description: cardDescription,
-          category,
-          dueDate: parsedDueDate,
-          column,
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString()
-        });
-      }
-    }
-
-    this.tickets.push(...importedTickets);
-    this.persist().catch((err) => console.error('Error saving after CSV import:', err));
+  addImportedCards(cards: Ticket[]): void {
+    if (cards.length === 0) return;
+    this.tickets.push(...cards);
+    this.saveTickets(cards);
     this.renderBoard();
-
-    alert(`Imported ${importedTickets.length} tickets from CSV`);
-  }
-
-  parseCSVLine(line: string): string[] {
-    const values: string[] = [];
-    let current = '';
-    let inQuotes = false;
-
-    for (let i = 0; i < line.length; i++) {
-      const char = line[i];
-      const nextChar = line[i + 1];
-
-      if (char === '"') {
-        if (inQuotes && nextChar === '"') {
-          current += '"';
-          i++;
-        } else {
-          inQuotes = !inQuotes;
-        }
-      } else if (char === ',' && !inQuotes) {
-        values.push(current.trim());
-        current = '';
-      } else {
-        current += char;
-      }
-    }
-    values.push(current.trim());
-
-    return values;
   }
 
   exportJSON(): void {
@@ -1277,52 +1251,23 @@ export class KanbanBoard {
 
     const reader = new FileReader();
     reader.onload = (e) => {
+      input.value = '';
       try {
         const raw = e.target?.result;
         if (typeof raw !== 'string') return;
         const parsed: unknown = JSON.parse(raw);
-        const imported = Array.isArray(parsed)
-          ? parsed
-          : parsed && typeof parsed === 'object' && 'tickets' in parsed
-            ? (parsed as { tickets: unknown }).tickets
-            : null;
-        if (!Array.isArray(imported)) {
+        const cards = cardsFromJson(parsed, this.currentBoardId, this.tickets);
+        if (!cards) {
           alert(
-            'Invalid JSON format. Expected an array of tickets or an export object with a tickets array.'
+            'Invalid JSON format. Choose a file made with "Export this board".'
           );
           return;
         }
-
-        let importCount = 0;
-        imported.forEach((item: unknown) => {
-          if (!item || typeof item !== 'object') return;
-          const ticket = item as Partial<Ticket> & { id?: string };
-          if (!this.tickets.find((t) => t.id === ticket.id)) {
-            if (!ticket.id) {
-              ticket.id = this.generateId();
-            }
-            const normalized: Ticket = {
-              id: ticket.id,
-              boardId: this.currentBoardId,
-              title: ticket.title || 'Untitled Ticket',
-              description: ticket.description || '',
-              category: ticket.category || 'Task',
-              dueDate: ticket.dueDate ?? null,
-              column: ticket.column || 'ideas',
-              createdAt: ticket.createdAt || new Date().toISOString(),
-              updatedAt: ticket.updatedAt || new Date().toISOString()
-            };
-            this.tickets.push(normalized);
-            importCount++;
-          }
-        });
-        this.persist().catch((err) => console.error('Error saving after JSON import:', err));
-        this.renderBoard();
-        alert(`Imported ${importCount} tickets into the current board`);
+        this.addImportedCards(cards);
+        alert(`Imported ${cards.length} cards into this board`);
       } catch (error) {
         alert('Error parsing JSON file: ' + toAppError(error).message);
       }
-      input.value = '';
     };
     reader.readAsText(file);
   }
@@ -1332,242 +1277,90 @@ export class KanbanBoard {
     if (!statusEl) return;
 
     statusEl.textContent = message;
-    statusEl.style.color = isSuccess ? '#4caf50' : 'var(--text-secondary)';
 
+    window.clearTimeout(this.statusTimer);
     if (isSuccess) {
-      setTimeout(() => {
-        statusEl.textContent = this.isGuest ? 'Using this browser only' : 'Connected to Supabase';
-        statusEl.style.color = 'var(--text-secondary)';
+      this.statusTimer = window.setTimeout(() => {
+        statusEl.textContent = this.isGuest ? '' : 'Connected to Supabase';
       }, 3000);
     }
   }
 
-  async openHistoryModal(): Promise<void> {
+  openHistoryModal(): void {
     if (!this.isAuthorized) return;
-
-    const modal = requireElement('history-modal');
-    modal.classList.add('active');
-
-    const contentEl = document.getElementById('history-content');
-    if (contentEl) {
-      contentEl.innerHTML =
-        '<p style="text-align: center; color: var(--text-secondary); padding: 20px;">Loading history...</p>';
-    }
-
-    await this.loadHistory();
-
-    const viewMode = requireSelect('history-view-mode').value;
-    this.renderHistory(viewMode);
+    requireDialog('history-modal').showModal();
+    this.renderHistory(requireSelect('history-view-mode').value);
   }
 
   closeHistoryModal(): void {
-    requireElement('history-modal').classList.remove('active');
-  }
-
-  async loadHistory(): Promise<void> {
-    if (!this.isAuthorized || !this.currentBoardId) return;
-
-    if (this.isGuest) {
-      this.historyData = this.tickets
-        .filter((ticket) => ticket.column === 'done')
-        .map((ticket) => ({
-          id: ticket.id,
-          title: ticket.title,
-          description: ticket.description || '',
-          category: ticket.category || 'Task',
-          updatedAt: ticket.updatedAt ? new Date(ticket.updatedAt) : null
-        }));
-      return;
-    }
-
-    if (!this.supabase) return;
-
-    try {
-      const { data, error } = await this.supabase
-        .from('tickets')
-        .select('*')
-        .eq('board_id', this.currentBoardId)
-        .eq('column_name', 'done')
-        .order('updated_at', { ascending: false });
-
-      if (error) {
-        console.error('Error loading history from Supabase:', error);
-        this.historyData = [];
-        return;
-      }
-
-      this.historyData = (data || []).map((ticket: {
-        id: string;
-        title: string;
-        description: string | null;
-        category: string | null;
-        updated_at: string | null;
-      }) => ({
-        id: ticket.id,
-        title: ticket.title,
-        description: ticket.description || '',
-        category: ticket.category || 'Task',
-        updatedAt: ticket.updated_at ? new Date(ticket.updated_at) : null
-      }));
-    } catch (error) {
-      console.error('Error loading history:', error);
-      this.historyData = [];
-    }
+    requireDialog('history-modal').close();
   }
 
   renderHistory(viewMode: string): void {
     const contentEl = document.getElementById('history-content');
     if (!contentEl) return;
 
-    if (!this.historyData || this.historyData.length === 0) {
+    const periods = groupHistory(this.tickets, viewMode);
+    if (periods.length === 0) {
       contentEl.innerHTML =
-        '<p style="text-align: center; color: var(--text-secondary); padding: 20px;">No completed tasks found.</p>';
+        '<p style="text-align: center; color: var(--text-secondary); padding: 20px;">No completed cards yet. Cards appear here when they are in Done.</p>';
       return;
     }
 
-    const grouped = this.groupHistoryByPeriod(this.historyData, viewMode);
+    contentEl.replaceChildren(...periods.map((period) => this.renderHistoryPeriod(period)));
+  }
 
-    let html = '';
-    const periods = Object.keys(grouped).sort((a, b) => {
-      if (viewMode === 'week' || viewMode === 'month') {
-        return b.localeCompare(a);
-      }
-      return new Date(b).getTime() - new Date(a).getTime();
-    });
+  renderHistoryPeriod({ label, tickets }: HistoryPeriod): HTMLElement {
+    const period = element('div', 'history-period');
+    const list = element('div', 'history-tickets');
+    list.append(...tickets.map((ticket) => this.renderHistoryTicket(ticket)));
+    period.append(
+      element('h3', '', label),
+      list,
+      element(
+        'div',
+        'history-count',
+        `${tickets.length} card${tickets.length !== 1 ? 's' : ''} completed`
+      )
+    );
+    return period;
+  }
 
-    if (periods.length === 0) {
-      html =
-        '<p style="text-align: center; color: var(--text-secondary); padding: 20px;">No completed tasks found.</p>';
-    } else {
-      periods.forEach((period) => {
-        const tickets = grouped[period];
-        html += this.renderHistoryPeriod(period, tickets, viewMode);
-      });
+  renderHistoryTicket(ticket: Ticket): HTMLElement {
+    const card = element('div', 'history-ticket');
+
+    const text = element('div', 'history-text');
+    const title = element('div', 'history-title', ticket.title);
+    actAsButton(title);
+    text.append(title);
+    if (ticket.description) {
+      const isLong = ticket.description.length > 100;
+      text.append(
+        element(
+          'div',
+          'history-description',
+          ticket.description.substring(0, 100) + (isLong ? '...' : '')
+        )
+      );
     }
 
-    contentEl.innerHTML = html;
-  }
+    const top = element('div', 'history-top');
+    top.append(text, this.createCategoryLabel(ticket.category));
 
-  groupHistoryByPeriod(tickets: HistoryItem[], viewMode: string): Record<string, HistoryItem[]> {
-    const grouped: Record<string, HistoryItem[]> = {};
-
-    tickets.forEach((ticket) => {
-      let date: Date;
-      if (ticket.updatedAt) {
-        date = new Date(ticket.updatedAt);
-        if (isNaN(date.getTime())) {
-          console.warn('Invalid date for ticket:', ticket.id, ticket.updatedAt);
-          date = new Date();
-        }
-      } else {
-        console.warn('No updatedAt for ticket:', ticket.id, 'using current date');
-        date = new Date();
-      }
-
-      let periodKey: string;
-
-      if (viewMode === 'day') {
-        periodKey = date.toISOString().split('T')[0];
-      } else if (viewMode === 'week') {
-        const weekStart = new Date(date);
-        weekStart.setDate(date.getDate() - date.getDay());
-        const year = weekStart.getFullYear();
-        const weekNum = this.getWeekNumber(weekStart);
-        periodKey = `${year}-W${weekNum.toString().padStart(2, '0')}`;
-      } else if (viewMode === 'month') {
-        periodKey = `${date.getFullYear()}-${(date.getMonth() + 1).toString().padStart(2, '0')}`;
-      } else {
-        periodKey = date.toISOString().split('T')[0];
-      }
-
-      if (!grouped[periodKey]) {
-        grouped[periodKey] = [];
-      }
-      grouped[periodKey].push(ticket);
+    const time = new Date(ticket.updatedAt).toLocaleTimeString('en-US', {
+      hour: 'numeric',
+      minute: '2-digit',
+      hour12: true
     });
+    card.append(top, element('div', 'history-time', `✓ Completed • ${time}`));
 
-    return grouped;
+    card.addEventListener('click', () => this.openTicketFromHistory(ticket.id));
+    return card;
   }
 
-  getWeekNumber(date: Date): number {
-    const d = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
-    const dayNum = d.getUTCDay() || 7;
-    d.setUTCDate(d.getUTCDate() + 4 - dayNum);
-    const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
-    return Math.ceil(((d.getTime() - yearStart.getTime()) / 86400000 + 1) / 7);
-  }
-
-  renderHistoryPeriod(period: string, tickets: HistoryItem[], viewMode: string): string {
-    let periodLabel = period;
-
-    if (viewMode === 'day') {
-      const date = new Date(period);
-      periodLabel = date.toLocaleDateString('en-US', {
-        weekday: 'long',
-        year: 'numeric',
-        month: 'long',
-        day: 'numeric'
-      });
-    } else if (viewMode === 'week') {
-      const [year, week] = period.split('-W');
-      const weekNum = parseInt(week, 10);
-      periodLabel = `Week ${weekNum}, ${year}`;
-    } else if (viewMode === 'month') {
-      const [year, month] = period.split('-');
-      const date = new Date(Number(year), parseInt(month, 10) - 1, 1);
-      periodLabel = date.toLocaleDateString('en-US', {
-        year: 'numeric',
-        month: 'long'
-      });
-    }
-
-    let html = `
-            <div class="history-period" style="margin-bottom: 30px; border-bottom: 2px solid var(--border-color); padding-bottom: 20px;">
-                <h3 style="color: var(--text-primary); margin-bottom: 15px; font-size: 18px;">${periodLabel}</h3>
-                <div style="display: flex; flex-direction: column; gap: 10px;">
-        `;
-
-    tickets.forEach((ticket) => {
-      const updatedDate = ticket.updatedAt ? new Date(ticket.updatedAt) : new Date();
-      const timeStr = updatedDate.toLocaleTimeString('en-US', {
-        hour: 'numeric',
-        minute: '2-digit',
-        hour12: true
-      });
-
-      html += `
-                <div class="history-ticket" style="background: var(--bg-secondary); border: 1px solid var(--border-color); border-radius: 8px; padding: 15px; cursor: pointer;" onclick="kanbanBoard.openTicketFromHistory('${ticket.id}')">
-                    <div style="display: flex; justify-content: space-between; align-items: start; margin-bottom: 8px;">
-                        <div style="flex: 1;">
-                            <div style="font-weight: 600; color: var(--text-primary); margin-bottom: 5px;">${this.escapeHtml(ticket.title)}</div>
-                            ${ticket.description ? `<div style="font-size: 12px; color: var(--text-tertiary); margin-top: 5px;">${this.escapeHtml(ticket.description.substring(0, 100))}${ticket.description.length > 100 ? '...' : ''}</div>` : ''}
-                        </div>
-                        <span class="ticket-label ${ticket.category.toLowerCase()}" style="margin-left: 10px;">${this.escapeHtml(ticket.category)}</span>
-                    </div>
-                    <div style="font-size: 11px; color: var(--text-tertiary); display: flex; align-items: center; gap: 5px;">
-                        <span>✓ Completed</span>
-                        <span style="margin: 0 5px;">•</span>
-                        <span>${timeStr}</span>
-                    </div>
-                </div>
-            `;
-    });
-
-    html += `
-                </div>
-                <div style="margin-top: 10px; font-size: 12px; color: var(--text-secondary);">
-                    ${tickets.length} task${tickets.length !== 1 ? 's' : ''} completed
-                </div>
-            </div>
-        `;
-
-    return html;
-  }
-
-  escapeHtml(text: string): string {
-    const div = document.createElement('div');
-    div.textContent = text ?? '';
-    return div.innerHTML;
+  createCategoryLabel(category: string): HTMLElement {
+    const known = CATEGORIES.includes(category);
+    return element('span', `ticket-label ${known ? category.toLowerCase() : ''}`.trim(), category);
   }
 
   openTicketFromHistory(ticketId: string): void {
@@ -1583,21 +1376,8 @@ export class KanbanBoard {
   }
 
   setTheme(theme: string, save = true): void {
-    const body = document.body;
-    const themeSelect = document.getElementById('theme-select') as HTMLSelectElement | null;
-
-    if (!body || !themeSelect) {
-      setTimeout(() => this.setTheme(theme, save), 10);
-      return;
-    }
-
-    if (theme === 'dark') {
-      body.classList.add('dark-theme');
-    } else {
-      body.classList.remove('dark-theme');
-    }
-
-    themeSelect.value = theme;
+    document.body.classList.toggle('dark-theme', theme === 'dark');
+    requireSelect('theme-select').value = theme;
 
     if (save) {
       localStorage.setItem('kanban-theme', theme);

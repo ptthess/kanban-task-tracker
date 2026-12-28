@@ -1,4 +1,4 @@
-import { KanbanBoard } from './app';
+import { KanbanBoard } from './app.ts';
 
 document.addEventListener('DOMContentLoaded', () => {
   new KanbanBoard();

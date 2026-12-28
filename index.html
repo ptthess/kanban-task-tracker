@@ -10,14 +10,14 @@
     <div id="login-screen" class="login-screen">
         <div class="login-container">
             <h1>Kanban Task Tracker</h1>
-            <p>Sign in to open your saved boards, or try a sample board on this device.</p>
+            <p>Write tasks on cards and move them from idea to done.</p>
             <div class="login-actions">
-                <button type="button" id="google-login-btn" class="btn-primary">Sign in with Google</button>
-                <p class="login-divider">or</p>
-                <button type="button" id="guest-demo-btn" class="btn-secondary">Try sample board</button>
+                <button type="button" id="guest-demo-btn" class="btn-primary">Try sample board</button>
+                <p class="login-note">No account needed. Your changes stay in this browser and are not sent to a server.</p>
+                <button type="button" id="google-login-btn" class="btn-secondary">Sign in with Google</button>
+                <p class="login-note">Opens saved boards. Only the owner's account has access.</p>
             </div>
-            <p class="guest-note">The sample board stays in this browser. It is not saved to the server.</p>
-            <div id="login-error" class="error-message" style="display: none;"></div>
+            <div id="login-error" class="error-message" role="alert" style="display: none;"></div>
         </div>
     </div>
 
@@ -26,10 +26,8 @@
             <div class="header-top">
                 <h1 id="board-title">Kanban Task Tracker</h1>
                 <div class="header-account">
-                    <div id="user-info" class="user-info">
-                        <span id="user-email" class="user-email"></span>
-                        <button type="button" id="logout-btn" class="btn-secondary">Logout</button>
-                    </div>
+                    <span id="data-status" class="data-status" role="status"></span>
+                    <span id="user-email" class="user-email"></span>
                     <div class="theme-selector">
                         <label for="theme-select">Theme:</label>
                         <select id="theme-select">
@@ -37,33 +35,44 @@
                             <option value="dark">Dark</option>
                         </select>
                     </div>
-                </div>
-                <div class="header-group filter-section">
-                    <label for="filter-start-date">Date range:</label>
-                    <input type="date" id="filter-start-date" aria-label="Start date">
-                    <span class="filter-separator">to</span>
-                    <input type="date" id="filter-end-date" aria-label="End date">
-                    <button type="button" id="apply-filter" class="btn-primary">Apply Filter</button>
-                    <button type="button" id="clear-filter" class="btn-secondary">Clear Filter</button>
+                    <button type="button" id="logout-btn" class="btn-secondary">Log out</button>
                 </div>
             </div>
             <div class="header-toolbar">
                 <div class="header-group board-selector">
-                    <label for="board-select">Project:</label>
+                    <label for="board-select">Board:</label>
                     <select id="board-select"></select>
                     <button type="button" id="new-board-btn" class="btn-secondary">+ New</button>
                     <button type="button" id="rename-board-btn" class="btn-secondary">Rename</button>
                     <button type="button" id="delete-board-btn" class="btn-secondary btn-danger-outline">Delete</button>
                 </div>
-                <div class="header-group header-actions">
-                    <span id="data-status" class="data-status"></span>
-                    <button type="button" id="update-history-btn" class="btn-secondary">Update History</button>
-                    <button type="button" id="import-csv" class="btn-secondary">Import CSV</button>
-                    <button type="button" id="export-json" class="btn-secondary">Export JSON</button>
-                    <button type="button" id="import-json" class="btn-secondary">Import JSON</button>
+                <button type="button" id="tools-toggle" class="btn-secondary tools-toggle" aria-expanded="false" aria-controls="header-tools">Filter and tools</button>
+                <div class="header-tools" id="header-tools">
+                    <div class="header-group filter-section">
+                        <label for="filter-start-date">Due:</label>
+                        <input type="date" id="filter-start-date" aria-label="Due from">
+                        <span class="filter-separator">to</span>
+                        <input type="date" id="filter-end-date" aria-label="Due until">
+                        <button type="button" id="clear-filter" class="btn-secondary">Clear filter</button>
+                    </div>
+                    <div class="header-group header-actions">
+                        <button type="button" id="update-history-btn" class="btn-secondary">Completed cards</button>
+                        <details class="menu" id="file-menu">
+                            <summary class="btn-secondary">Import / export</summary>
+                            <div class="menu-items">
+                                <button type="button" id="import-csv" class="btn-secondary">Import CSV from Trello</button>
+                                <button type="button" id="import-json" class="btn-secondary">Import cards (JSON)</button>
+                                <button type="button" id="export-json" class="btn-secondary">Export this board (JSON)</button>
+                            </div>
+                        </details>
+                    </div>
                 </div>
             </div>
         </header>
+
+        <div id="app-error" class="error-message app-error" role="alert" style="display: none;"></div>
+
+        <p id="filter-summary" class="filter-summary" role="status" hidden></p>
 
         <div class="kanban-board" id="kanban-board">
             <div class="column" data-column="ideas">
@@ -104,11 +113,11 @@
         </div>
     </div>
 
-    <div class="modal" id="history-modal">
+    <dialog class="modal" id="history-modal" aria-labelledby="history-heading">
         <div class="modal-content" style="max-width: 800px;">
             <div class="modal-header">
-                <h2>Update History</h2>
-                <button type="button" class="close-modal" id="close-history-modal">&times;</button>
+                <h2 id="history-heading">Completed cards</h2>
+                <button type="button" class="close-modal" id="close-history-modal" aria-label="Close">&times;</button>
             </div>
             <div class="modal-body">
                 <div class="form-group">
@@ -125,25 +134,26 @@
                 <button type="button" class="btn-secondary" id="close-history-btn">Close</button>
             </div>
         </div>
-    </div>
+    </dialog>
 
-    <div class="modal" id="ticket-modal">
-        <div class="modal-content">
+    <dialog class="modal" id="ticket-modal" aria-labelledby="modal-title">
+        <form class="modal-content" id="ticket-form" novalidate>
             <div class="modal-header">
-                <h2 id="modal-title">Ticket Details</h2>
-                <button type="button" class="close-modal" id="close-modal">&times;</button>
+                <h2 id="modal-title">Edit card</h2>
+                <button type="button" class="close-modal" id="close-modal" aria-label="Close">&times;</button>
             </div>
             <div class="modal-body">
                 <div class="form-group">
                     <label for="ticket-title">Title:</label>
-                    <input type="text" id="ticket-title" placeholder="Enter ticket title">
+                    <input type="text" id="ticket-title" placeholder="What needs to be done?" required aria-describedby="ticket-title-error">
+                    <p id="ticket-title-error" class="field-error" role="alert" hidden>Please enter a title.</p>
                 </div>
                 <div class="form-group">
                     <label for="ticket-description">Description:</label>
-                    <textarea id="ticket-description" placeholder="Add a more detailed description..."></textarea>
+                    <textarea id="ticket-description" placeholder="Details, links or notes (optional)"></textarea>
                 </div>
                 <div class="form-group">
-                    <label>Category:</label>
+                    <label for="ticket-category">Category:</label>
                     <select id="ticket-category">
                         <option value="Task">Task</option>
                         <option value="Graphics">Graphics</option>
@@ -153,11 +163,11 @@
                     </select>
                 </div>
                 <div class="form-group">
-                    <label for="ticket-due-date">Due Date:</label>
+                    <label for="ticket-due-date">Due (optional):</label>
                     <input type="datetime-local" id="ticket-due-date">
                 </div>
                 <div class="form-group">
-                    <label>Column:</label>
+                    <label for="ticket-column">Column:</label>
                     <select id="ticket-column">
                         <option value="ideas">Ideas</option>
                         <option value="backlog">Backlog (Accepted Ideas)</option>
@@ -167,12 +177,12 @@
                 </div>
             </div>
             <div class="modal-footer">
-                <button type="button" class="btn-primary" id="save-ticket">Save</button>
                 <button type="button" class="btn-danger" id="delete-ticket">Delete</button>
                 <button type="button" class="btn-secondary" id="cancel-ticket">Cancel</button>
+                <button type="submit" class="btn-primary" id="save-ticket">Save</button>
             </div>
-        </div>
-    </div>
+        </form>
+    </dialog>
 
     <input type="file" id="csv-file-input" accept=".csv" style="display: none;">
     <input type="file" id="json-file-input" accept=".json" style="display: none;">

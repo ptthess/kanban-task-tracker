@@ -1,8 +1,7 @@
 export const COLUMNS = ['ideas', 'backlog', 'in-progress', 'done'] as const;
 export type ColumnId = (typeof COLUMNS)[number];
 
-export type HistoryViewMode = 'day' | 'week' | 'month';
-export type ThemeId = 'classic' | 'dark';
+export const CATEGORIES: readonly string[] = ['Task', 'Graphics', 'Feature', 'Bug', 'Compatibility'];
 
 export interface Board {
   id: string;
@@ -29,25 +28,12 @@ export interface GuestState {
   ticketsByBoard: Record<string, Ticket[]>;
 }
 
-export interface HistoryItem {
-  id: string;
-  title: string;
-  description: string;
-  category: string;
-  updatedAt: Date | null;
-}
-
 export interface TicketUpdates {
   title?: string;
   description?: string;
   category?: string;
   column?: string;
   dueDate?: string | null;
-}
-
-export interface CreateBoardOptions {
-  select?: boolean;
-  silent?: boolean;
 }
 
 export function isColumnId(value: string | null | undefined): value is ColumnId {
