@@ -41,3 +41,37 @@
 - **Where:** `src/import-cards.ts`, `cardsFromCsv`
 - **What happens:** rows with too few columns, rows without a card name and cards whose title is already on the board are left out. Only the number of imported cards is shown.
 - **Why it was left:** skipping known titles is what makes importing the same file twice safe, so the rule may be intended. Nothing is lost, since the file is still there.
+
+## Questions for the owner
+
+#### Should completed cards keep the date they were finished?
+
+- **Asked:** 2026-12-28, bug review
+- **Where:** `src/history.ts`
+- **Why it matters:** the list of completed cards uses the date of a card's last change, because the database stores no other. Fixing a typo in a card finished in August moves it to today in the list, marked "Completed" at the time of the edit.
+- **Suggested:** yes. Add a `completed_at` column in Supabase, set it when a card enters Done, and clear it when it leaves. Cards already in Done would start with the date of their last change. It needs one line of SQL from you before the new version goes live.
+- **Answer:**
+
+#### Should the sample board's due dates move with today's date?
+
+- **Asked:** 2026-12-28, interface
+- **Where:** `src/sample-board.ts`
+- **Why it matters:** the sample cards have fixed due dates in August and September 2026. By now a new visitor sees every open card with a date marked as overdue.
+- **Suggested:** yes. Set the dates relative to the day someone first opens the sample, with one card overdue and the others due in the coming days.
+- **Answer:**
+
+#### Where should imported Trello cards go when their list has another name?
+
+- **Asked:** 2026-12-28, bug review
+- **Where:** `src/import-cards.ts`
+- **Why it matters:** a CSV import only knows the lists "Ideas", "Backlog (Accepted Ideas)", "In Progress" and "Done", spelled exactly like that. Cards from any other list, such as "Backlog" or "To Do", go to Ideas without a message.
+- **Suggested:** also accept "Backlog", "To Do" and "Doing" in any letter case, keep Ideas for the rest, and say after the import how many cards that was.
+- **Answer:**
+
+#### Can the two CNAME files be removed?
+
+- **Asked:** 2026-12-28, code cleanup
+- **Where:** `CNAME` and `public/CNAME`
+- **Why it matters:** both hold the app's web address. The app is deployed by a GitHub Actions workflow, and then GitHub takes the address from the repository's Pages settings and ignores these files. They look unused, but the settings could not be read during the review, and a mistake would take the app off its address.
+- **Suggested:** check that Settings → Pages shows the address as the custom domain, then remove both files.
+- **Answer:**
