@@ -329,6 +329,8 @@ export class KanbanBoard {
   }
 
   setupEventListeners(): void {
+    this.setupDragAndDrop();
+
     requireButton('google-login-btn').addEventListener('click', () => {
       void this.signInWithGoogle();
     });
@@ -901,8 +903,6 @@ export class KanbanBoard {
       const count = this.tickets.filter((t) => t.column === column).length;
       requireElement(`count-${column}`).textContent = String(count);
     });
-
-    this.setupDragAndDrop();
   }
 
   createTicketElement(ticket: Ticket): HTMLDivElement {
@@ -1053,25 +1053,25 @@ export class KanbanBoard {
     }
   }
 
+  /** Runs once: the columns stay, and card events are handled by the board around them. */
   setupDragAndDrop(): void {
-    const tickets = document.querySelectorAll<HTMLElement>('.ticket');
-    const containers = document.querySelectorAll<HTMLElement>('.tickets-container');
+    const board = requireElement('kanban-board');
 
-    tickets.forEach((ticket) => {
-      ticket.addEventListener('dragstart', (e) => {
-        if (!e.dataTransfer) return;
-        e.dataTransfer.effectAllowed = 'move';
-        e.dataTransfer.setData('text/html', ticket.outerHTML);
-        e.dataTransfer.setData('ticket-id', ticket.dataset.ticketId || '');
-        ticket.classList.add('dragging');
-      });
-
-      ticket.addEventListener('dragend', () => {
-        ticket.classList.remove('dragging');
-      });
+    board.addEventListener('dragstart', (e) => {
+      // Dragging selected text has a text node as its target.
+      const ticket = e.target instanceof Element && e.target.closest<HTMLElement>('.ticket');
+      if (!ticket || !e.dataTransfer) return;
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/html', ticket.outerHTML);
+      e.dataTransfer.setData('ticket-id', ticket.dataset.ticketId || '');
+      ticket.classList.add('dragging');
     });
 
-    containers.forEach((container) => {
+    board.addEventListener('dragend', (e) => {
+      if (e.target instanceof Element) e.target.closest('.ticket')?.classList.remove('dragging');
+    });
+
+    document.querySelectorAll<HTMLElement>('.tickets-container').forEach((container) => {
       container.addEventListener('dragover', (e) => {
         e.preventDefault();
         if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
