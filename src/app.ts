@@ -1040,6 +1040,8 @@ export class KanbanBoard {
         const ticketId = e.dataTransfer?.getData('ticket-id');
         const column = container.closest('.column')?.getAttribute('data-column');
         if (!ticketId || !column) return;
+        // Dropped where it was. Saving would put a finished card under today in the history.
+        if (this.tickets.find((t) => t.id === ticketId)?.column === column) return;
 
         this.updateTicket(ticketId, { column });
         this.renderBoard();
