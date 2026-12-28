@@ -3,9 +3,6 @@ export type ColumnId = (typeof COLUMNS)[number];
 
 export const CATEGORIES: readonly string[] = ['Task', 'Graphics', 'Feature', 'Bug', 'Compatibility'];
 
-export type HistoryViewMode = 'day' | 'week' | 'month';
-export type ThemeId = 'classic' | 'dark';
-
 export interface Board {
   id: string;
   name: string;
@@ -37,11 +34,6 @@ export interface TicketUpdates {
   category?: string;
   column?: string;
   dueDate?: string | null;
-}
-
-export interface CreateBoardOptions {
-  select?: boolean;
-  silent?: boolean;
 }
 
 export function isColumnId(value: string | null | undefined): value is ColumnId {

@@ -1,21 +1,20 @@
 import { createClient, type Session, type SupabaseClient, type User } from '@supabase/supabase-js';
-import { SUPABASE_CONFIG } from './config';
-import { element, requireButton, requireElement, requireInput, requireSelect, requireTextArea } from './dom';
-import { toAppError } from './errors';
-import { isDueInRange } from './dates';
-import { groupHistory, type HistoryPeriod } from './history';
-import { cardsFromCsv, cardsFromJson, generateId } from './import-cards';
-import { SAMPLE_KANBAN } from './sample-board';
-import { TicketSync } from './ticket-sync';
+import { SUPABASE_CONFIG } from './config.ts';
+import { element, requireButton, requireElement, requireInput, requireSelect, requireTextArea } from './dom.ts';
+import { toAppError } from './errors.ts';
+import { isDueInRange } from './dates.ts';
+import { groupHistory, type HistoryPeriod } from './history.ts';
+import { cardsFromCsv, cardsFromJson, generateId } from './import-cards.ts';
+import { SAMPLE_KANBAN } from './sample-board.ts';
+import { TicketSync } from './ticket-sync.ts';
 import {
   CATEGORIES,
   COLUMNS,
   type Board,
-  type CreateBoardOptions,
   type GuestState,
   type Ticket,
   type TicketUpdates
-} from './types';
+} from './types.ts';
 
 const DEFAULT_BOARD_ID = 'default-board';
 const LAST_BOARD_STORAGE_KEY = 'kanban-last-board-id';
@@ -25,12 +24,6 @@ const TICKETS_PER_LOAD = 1000;
 async function sha256Hex(text: string): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
   return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
-}
-
-declare global {
-  interface Window {
-    kanbanBoard: KanbanBoard;
-  }
 }
 
 export class KanbanBoard {
@@ -51,7 +44,6 @@ export class KanbanBoard {
   statusTimer: number | undefined;
 
   constructor() {
-    window.kanbanBoard = this;
     void this.init();
   }
 
@@ -69,10 +61,6 @@ export class KanbanBoard {
       !SUPABASE_CONFIG.url.includes('YOUR_PROJECT_REF') &&
       this.looksLikeAnonKey(SUPABASE_CONFIG.anonKey)
     );
-  }
-
-  cloneSampleKanban(): GuestState {
-    return JSON.parse(JSON.stringify(SAMPLE_KANBAN)) as GuestState;
   }
 
   async init(): Promise<void> {
@@ -209,7 +197,7 @@ export class KanbanBoard {
     }
 
     if (!state?.boards?.length) {
-      state = this.cloneSampleKanban();
+      state = structuredClone(SAMPLE_KANBAN);
     }
 
     this.boards = state.boards;
@@ -539,7 +527,7 @@ export class KanbanBoard {
       }));
 
       if (this.boards.length === 0) {
-        await this.createBoard('My Board', DEFAULT_BOARD_ID, { select: true, silent: true });
+        await this.createBoard('My Board', DEFAULT_BOARD_ID, true);
         return;
       }
 
@@ -586,17 +574,16 @@ export class KanbanBoard {
   async createBoard(
     name: string,
     forcedId: string | null = null,
-    options: CreateBoardOptions = {}
-  ): Promise<Board | null> {
-    const { select = true, silent = false } = options;
+    silent = false
+  ): Promise<void> {
     const trimmed = (name || '').trim();
     if (!trimmed) {
       if (!silent) alert('Please enter a board name.');
-      return null;
+      return;
     }
     if (this.boardNameExists(trimmed)) {
       if (!silent) alert('A board with that name already exists.');
-      return null;
+      return;
     }
 
     const board: Board = {
@@ -608,7 +595,7 @@ export class KanbanBoard {
 
     try {
       if (!this.isGuest) {
-        if (!this.supabase) return null;
+        if (!this.supabase) return;
         const { error } = await this.supabase.from('boards').insert({
           id: board.id,
           name: board.name
@@ -623,27 +610,22 @@ export class KanbanBoard {
         (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
       );
 
-      if (select) {
-        this.currentBoardId = board.id;
-        if (this.isGuest) {
-          this.tickets = this.guestTicketsByBoard[board.id] || [];
-          this.saveGuestState();
-        } else {
-          localStorage.setItem(LAST_BOARD_STORAGE_KEY, board.id);
-          this.tickets = [];
-        }
-        this.loadedBoardId = board.id;
-        this.clearFilter(false);
-        this.renderBoardSelector();
-        this.updateBoardTitle();
-        this.renderBoard();
+      this.currentBoardId = board.id;
+      if (this.isGuest) {
+        this.tickets = this.guestTicketsByBoard[board.id] || [];
+        this.saveGuestState();
+      } else {
+        localStorage.setItem(LAST_BOARD_STORAGE_KEY, board.id);
+        this.tickets = [];
       }
-
-      return board;
+      this.loadedBoardId = board.id;
+      this.clearFilter(false);
+      this.renderBoardSelector();
+      this.updateBoardTitle();
+      this.renderBoard();
     } catch (error) {
       console.error('Error creating board:', error);
       this.showError('Failed to create board: ' + toAppError(error).message);
-      return null;
     }
   }
 
@@ -654,20 +636,20 @@ export class KanbanBoard {
     void this.createBoard(name);
   }
 
-  async renameBoard(boardId: string, name: string): Promise<boolean> {
+  async renameBoard(boardId: string, name: string): Promise<void> {
     const trimmed = (name || '').trim();
     if (!trimmed) {
       alert('Please enter a board name.');
-      return false;
+      return;
     }
     if (this.boardNameExists(trimmed, boardId)) {
       alert('A board with that name already exists.');
-      return false;
+      return;
     }
 
     try {
       if (!this.isGuest) {
-        if (!this.supabase) return false;
+        if (!this.supabase) return;
         const { error } = await this.supabase
           .from('boards')
           .update({ name: trimmed })
@@ -686,11 +668,9 @@ export class KanbanBoard {
         this.updateBoardTitle();
       }
       if (this.isGuest) this.saveGuestState();
-      return true;
     } catch (error) {
       console.error('Error renaming board:', error);
       this.showError('Failed to rename board: ' + toAppError(error).message);
-      return false;
     }
   }
 
@@ -703,18 +683,18 @@ export class KanbanBoard {
     void this.renameBoard(this.currentBoardId, name);
   }
 
-  async deleteBoard(boardId: string): Promise<boolean> {
+  async deleteBoard(boardId: string): Promise<void> {
     if (this.boards.length <= 1) {
       alert('You cannot delete the last board.');
-      return false;
+      return;
     }
 
     const board = this.boards.find((b) => b.id === boardId);
-    if (!board) return false;
+    if (!board) return;
 
     try {
       if (!this.isGuest) {
-        if (!this.supabase) return false;
+        if (!this.supabase) return;
         const { error } = await this.supabase
           .from('boards')
           .delete()
@@ -745,11 +725,9 @@ export class KanbanBoard {
       this.renderBoardSelector();
       this.updateBoardTitle();
       this.renderBoard();
-      return true;
     } catch (error) {
       console.error('Error deleting board:', error);
       this.showError('Failed to delete board: ' + toAppError(error).message);
-      return false;
     }
   }
 
@@ -836,7 +814,7 @@ export class KanbanBoard {
     category: string,
     dueDate: string | null,
     column: string
-  ): Ticket {
+  ): void {
     const ticket: Ticket = {
       id: generateId(),
       boardId: this.currentBoardId,
@@ -850,18 +828,13 @@ export class KanbanBoard {
     };
     this.tickets.push(ticket);
     this.saveTickets([ticket]);
-    return ticket;
   }
 
-  updateTicket(id: string, updates: TicketUpdates): Ticket | null {
+  updateTicket(id: string, updates: TicketUpdates): void {
     const ticket = this.tickets.find((t) => t.id === id);
-    if (ticket) {
-      Object.assign(ticket, updates);
-      ticket.updatedAt = new Date().toISOString();
-      this.saveTickets([ticket]);
-      return ticket;
-    }
-    return null;
+    if (!ticket) return;
+    Object.assign(ticket, updates, { updatedAt: new Date().toISOString() });
+    this.saveTickets([ticket]);
   }
 
   deleteTicketById(id: string): void {
@@ -872,17 +845,6 @@ export class KanbanBoard {
     }
     this.sync?.queueDelete(id);
     void this.sendChanges();
-  }
-
-  moveTicket(id: string, newColumn: string): Ticket | null {
-    const ticket = this.tickets.find((t) => t.id === id);
-    if (ticket) {
-      ticket.column = newColumn;
-      ticket.updatedAt = new Date().toISOString();
-      this.saveTickets([ticket]);
-      return ticket;
-    }
-    return null;
   }
 
   renderBoard(): void {
@@ -942,17 +904,6 @@ export class KanbanBoard {
     });
 
     return div;
-  }
-
-  formatDate(date: Date): string {
-    const options: Intl.DateTimeFormatOptions = {
-      month: 'short',
-      day: 'numeric',
-      year: 'numeric',
-      hour: 'numeric',
-      minute: '2-digit'
-    };
-    return date.toLocaleDateString('en-US', options);
   }
 
   formatDateShort(date: Date): string {
@@ -1090,7 +1041,7 @@ export class KanbanBoard {
         const column = container.closest('.column')?.getAttribute('data-column');
         if (!ticketId || !column) return;
 
-        this.moveTicket(ticketId, column);
+        this.updateTicket(ticketId, { column });
         this.renderBoard();
       });
     });
@@ -1292,21 +1243,8 @@ export class KanbanBoard {
   }
 
   setTheme(theme: string, save = true): void {
-    const body = document.body;
-    const themeSelect = document.getElementById('theme-select') as HTMLSelectElement | null;
-
-    if (!body || !themeSelect) {
-      setTimeout(() => this.setTheme(theme, save), 10);
-      return;
-    }
-
-    if (theme === 'dark') {
-      body.classList.add('dark-theme');
-    } else {
-      body.classList.remove('dark-theme');
-    }
-
-    themeSelect.value = theme;
+    document.body.classList.toggle('dark-theme', theme === 'dark');
+    requireSelect('theme-select').value = theme;
 
     if (save) {
       localStorage.setItem('kanban-theme', theme);

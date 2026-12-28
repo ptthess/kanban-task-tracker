@@ -1,4 +1,4 @@
-import type { GuestState } from './types';
+import type { GuestState } from './types.ts';
 
 // Fake guest boards only. Do not replace this with an export of real tickets.
 export const SAMPLE_KANBAN: GuestState = {
