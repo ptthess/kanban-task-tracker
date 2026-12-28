@@ -74,6 +74,11 @@ body {
     transition: background 0.3s ease, color 0.3s ease;
 }
 
+:focus-visible {
+    outline: 3px solid var(--primary-color);
+    outline-offset: 2px;
+}
+
 /* Login Screen */
 .login-screen {
     display: flex;
@@ -262,11 +267,6 @@ body.dark-theme .login-container p {
     transition: border-color 0.3s, background 0.3s, color 0.3s;
 }
 
-.board-selector select:focus {
-    outline: none;
-    border-color: var(--primary-color);
-}
-
 .btn-secondary.btn-danger-outline {
     border-color: var(--danger-text);
     background: transparent;
@@ -300,11 +300,6 @@ body.dark-theme .login-container p {
     transition: border-color 0.3s, background 0.3s, color 0.3s;
 }
 
-.theme-selector select:focus {
-    outline: none;
-    border-color: var(--primary-color);
-}
-
 .filter-separator {
     font-size: 13px;
     color: var(--text-tertiary);
@@ -318,11 +313,6 @@ body.dark-theme .login-container p {
     background: var(--bg-primary);
     color: var(--text-primary);
     transition: border-color 0.3s, background 0.3s, color 0.3s;
-}
-
-.filter-section input[type="date"]:focus {
-    outline: none;
-    border-color: var(--primary-color);
 }
 
 .kanban-board {
@@ -394,6 +384,17 @@ body.dark-theme .login-container p {
     border-color: var(--primary-color);
     box-shadow: 0 4px 8px var(--shadow-hover);
     transform: translateY(-2px);
+}
+
+.ticket:has(.ticket-title:focus-visible),
+.history-ticket:has(.history-title:focus-visible) {
+    outline: 3px solid var(--primary-color);
+    outline-offset: -1px;
+}
+
+.ticket-title:focus-visible,
+.history-title:focus-visible {
+    outline: none;
 }
 
 .ticket.dragging {
@@ -516,19 +517,22 @@ body.dark-theme .login-container p {
 
 /* Modal Styles */
 .modal {
-    display: none;
     position: fixed;
     z-index: 1000;
     left: 0;
     top: 0;
     width: 100%;
     height: 100%;
+    max-width: none;
+    max-height: none;
+    border: none;
+    color: inherit;
     background-color: var(--modal-bg);
     backdrop-filter: blur(4px);
     transition: background-color 0.3s ease;
 }
 
-.modal.active {
+.modal[open] {
     display: flex;
     justify-content: center;
     align-items: center;
@@ -614,13 +618,6 @@ body.dark-theme .login-container p {
     background: var(--bg-secondary);
     color: var(--text-primary);
     transition: border-color 0.3s, background 0.3s, color 0.3s;
-}
-
-.form-group input:focus,
-.form-group select:focus,
-.form-group textarea:focus {
-    outline: none;
-    border-color: var(--primary-color);
 }
 
 .form-group textarea {
@@ -754,6 +751,13 @@ body.dark-theme .login-container p {
 
 #history-content::-webkit-scrollbar-thumb:hover {
     background: var(--scrollbar-thumb-hover);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    * {
+        animation: none !important;
+        transition: none !important;
+    }
 }
 
 /* Responsive Design */

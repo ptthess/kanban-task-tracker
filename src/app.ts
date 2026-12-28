@@ -1,6 +1,15 @@
 import { createClient, type Session, type SupabaseClient, type User } from '@supabase/supabase-js';
 import { SUPABASE_CONFIG } from './config.ts';
-import { element, requireButton, requireElement, requireInput, requireSelect, requireTextArea } from './dom.ts';
+import {
+  actAsButton,
+  element,
+  requireButton,
+  requireDialog,
+  requireElement,
+  requireInput,
+  requireSelect,
+  requireTextArea
+} from './dom.ts';
 import { toAppError } from './errors.ts';
 import { isDueInRange } from './dates.ts';
 import { groupHistory, type HistoryPeriod } from './history.ts';
@@ -848,6 +857,8 @@ export class KanbanBoard {
   }
 
   renderBoard(): void {
+    const focusedId = document.activeElement?.closest<HTMLElement>('.ticket')?.dataset.ticketId;
+
     COLUMNS.forEach((column) => {
       const container = requireElement(`tickets-${column}`);
       container.innerHTML = '';
@@ -865,6 +876,13 @@ export class KanbanBoard {
       const count = this.tickets.filter((t) => t.column === column).length;
       requireElement(`count-${column}`).textContent = String(count);
     });
+
+    // The cards were just replaced, so keyboard users would lose their place.
+    if (focusedId) {
+      document
+        .querySelector<HTMLElement>(`[data-ticket-id="${CSS.escape(focusedId)}"] .ticket-title`)
+        ?.focus();
+    }
   }
 
   createTicketElement(ticket: Ticket): HTMLDivElement {
@@ -876,6 +894,7 @@ export class KanbanBoard {
     const title = document.createElement('div');
     title.className = 'ticket-title';
     title.textContent = ticket.title;
+    actAsButton(title);
 
     const meta = document.createElement('div');
     meta.className = 'ticket-meta';
@@ -919,7 +938,7 @@ export class KanbanBoard {
 
     const categorySelect = requireSelect('ticket-category');
     categorySelect.querySelector('[data-imported]')?.remove();
-    requireElement('ticket-modal').classList.add('active');
+    requireDialog('ticket-modal').showModal();
 
     if (ticket) {
       this.currentTicketId = ticket.id;
@@ -953,11 +972,12 @@ export class KanbanBoard {
       requireSelect('ticket-column').value = defaultColumn || 'ideas';
       requireInput('ticket-due-date').value = '';
       requireButton('delete-ticket').style.display = 'none';
+      requireInput('ticket-title').focus();
     }
   }
 
   closeModal(): void {
-    requireElement('ticket-modal').classList.remove('active');
+    requireDialog('ticket-modal').close();
     this.currentTicketId = null;
   }
 
@@ -1156,12 +1176,12 @@ export class KanbanBoard {
 
   openHistoryModal(): void {
     if (!this.isAuthorized) return;
-    requireElement('history-modal').classList.add('active');
+    requireDialog('history-modal').showModal();
     this.renderHistory(requireSelect('history-view-mode').value);
   }
 
   closeHistoryModal(): void {
-    requireElement('history-modal').classList.remove('active');
+    requireDialog('history-modal').close();
   }
 
   renderHistory(viewMode: string): void {
@@ -1198,7 +1218,9 @@ export class KanbanBoard {
     const card = element('div', 'history-ticket');
 
     const text = element('div', 'history-text');
-    text.append(element('div', 'history-title', ticket.title));
+    const title = element('div', 'history-title', ticket.title);
+    actAsButton(title);
+    text.append(title);
     if (ticket.description) {
       const isLong = ticket.description.length > 100;
       text.append(
