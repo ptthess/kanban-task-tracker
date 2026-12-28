@@ -29,14 +29,6 @@ export interface GuestState {
   ticketsByBoard: Record<string, Ticket[]>;
 }
 
-export interface HistoryItem {
-  id: string;
-  title: string;
-  description: string;
-  category: string;
-  updatedAt: Date | null;
-}
-
 export interface TicketUpdates {
   title?: string;
   description?: string;

@@ -2,13 +2,16 @@ import { createClient, type Session, type SupabaseClient, type User } from '@sup
 import { SUPABASE_CONFIG } from './config';
 import { requireButton, requireElement, requireInput, requireSelect, requireTextArea } from './dom';
 import { toAppError } from './errors';
+import { isDueInRange } from './dates';
+import { groupHistory, type HistoryPeriod } from './history';
+import { cardsFromCsv, cardsFromJson, generateId } from './import-cards';
 import { SAMPLE_KANBAN } from './sample-board';
+import { TicketSync } from './ticket-sync';
 import {
   COLUMNS,
   type Board,
   type CreateBoardOptions,
   type GuestState,
-  type HistoryItem,
   type Ticket,
   type TicketUpdates
 } from './types';
@@ -16,6 +19,7 @@ import {
 const DEFAULT_BOARD_ID = 'default-board';
 const LAST_BOARD_STORAGE_KEY = 'kanban-last-board-id';
 const GUEST_STATE_KEY = 'kanban-guest-state';
+const TICKETS_PER_LOAD = 1000;
 
 declare global {
   interface Window {
@@ -31,11 +35,14 @@ export class KanbanBoard {
   filterStartDate: string | null = null;
   filterEndDate: string | null = null;
   supabase: SupabaseClient | null = null;
+  sync: TicketSync | null = null;
   user: User | null = null;
   isAuthorized = false;
   isGuest = false;
   guestTicketsByBoard: Record<string, Ticket[]> = {};
-  historyData: HistoryItem[] = [];
+  loadedBoardId: string | null = null;
+  openingBoards: Promise<void> | null = null;
+  statusTimer: number | undefined;
 
   constructor() {
     window.kanbanBoard = this;
@@ -86,6 +93,7 @@ export class KanbanBoard {
         flowType: 'pkce'
       }
     });
+    this.sync = new TicketSync(this.supabase);
 
     this.supabase.auth.onAuthStateChange(async (event, session) => {
       if (this.isGuest && event !== 'SIGNED_IN') return;
@@ -126,23 +134,38 @@ export class KanbanBoard {
 
     if (!userEmail || userEmail !== allowedEmail) {
       await this.supabase?.auth.signOut();
+      this.showLoginScreen();
       this.showError(
         userEmail
           ? `Signed in as ${userEmail}, which is not authorized to open saved boards. You can still try the sample board.`
           : 'This Google account is not authorized to open saved boards. You can still try the sample board.'
       );
-      this.showLoginScreen();
       return;
     }
 
     this.isGuest = false;
     this.isAuthorized = true;
     this.showApp();
+    // Supabase reports SIGNED_IN again each time the tab regains focus, and can report it
+    // together with INITIAL_SESSION. The first run is enough for both.
+    this.openingBoards ??= this.openSavedBoards().finally(() => {
+      this.openingBoards = null;
+    });
+    await this.openingBoards;
+  }
+
+  async openSavedBoards(): Promise<void> {
     await this.loadBoards();
     await this.loadData();
+    if (!this.isSignedIn()) return;
     this.renderBoardSelector();
     this.updateBoardTitle();
     this.renderBoard();
+  }
+
+  /** False once the user has logged out, also while a request from before that is still running. */
+  isSignedIn(): boolean {
+    return this.isAuthorized && !this.isGuest;
   }
 
   enterGuestMode(): void {
@@ -150,8 +173,7 @@ export class KanbanBoard {
     this.isAuthorized = true;
     this.user = null;
     this.loadGuestState();
-    const errorEl = document.getElementById('login-error');
-    if (errorEl) errorEl.style.display = 'none';
+    this.hideError();
     this.showApp();
     this.renderBoardSelector();
     this.updateBoardTitle();
@@ -203,16 +225,50 @@ export class KanbanBoard {
       boards: this.boards,
       ticketsByBoard: this.guestTicketsByBoard
     };
-    localStorage.setItem(GUEST_STATE_KEY, JSON.stringify(state));
+    try {
+      localStorage.setItem(GUEST_STATE_KEY, JSON.stringify(state));
+      this.hideError();
+      this.updateDataStatus('Saved on this device', true);
+    } catch (error) {
+      console.error('Error saving the sample board:', error);
+      this.showError('Could not save in this browser: ' + toAppError(error).message);
+    }
   }
 
-  persist(): Promise<void> {
+  saveTickets(changed: Ticket[]): void {
     if (this.isGuest) {
       this.saveGuestState();
-      this.updateDataStatus('Saved on this device', true);
-      return Promise.resolve();
+      return;
     }
-    return this.saveData();
+    this.sync?.queueSave(changed);
+    void this.sendChanges();
+  }
+
+  async sendChanges(): Promise<void> {
+    if (!this.sync) return;
+    try {
+      await this.sync.flush();
+      if (!this.isSignedIn() || this.sync.hasPending) return;
+      if (this.loadedBoardId !== this.currentBoardId) {
+        // Loading failed before, so most cards are missing. Saving works again, so try once more.
+        await this.loadData();
+        this.renderBoard();
+        return;
+      }
+      this.hideError();
+      this.updateDataStatus('✓ Saved to Supabase', true);
+    } catch (error) {
+      console.error('Error saving data:', error);
+      const appError = toAppError(error);
+      const reason =
+        appError.code === '42501' || appError.message.includes('permission')
+          ? 'Permission denied. Please check that your email matches the authorized email and that RLS policies are set up correctly.'
+          : 'Failed to save data: ' + appError.message;
+      this.updateDataStatus('Not saved');
+      this.showError(
+        this.sync.hasPending ? `${reason} The next change you make will try again.` : reason
+      );
+    }
   }
 
   showLoginScreen(): void {
@@ -220,6 +276,8 @@ export class KanbanBoard {
     requireElement('app-container').style.display = 'none';
     this.isAuthorized = false;
     this.isGuest = false;
+    this.closeModal();
+    this.closeHistoryModal();
     const logoutBtn = document.getElementById('logout-btn');
     if (logoutBtn) logoutBtn.textContent = 'Logout';
     const emailEl = document.getElementById('user-email');
@@ -240,14 +298,16 @@ export class KanbanBoard {
     }
   }
 
+  /** Shows the message on whichever screen is open. */
   showError(message: string): void {
-    const errorEl = document.getElementById('login-error');
-    if (errorEl) {
-      errorEl.textContent = message;
-      errorEl.style.display = 'block';
-    } else {
-      alert(message);
-    }
+    const errorEl = requireElement(this.isAuthorized ? 'app-error' : 'login-error');
+    errorEl.textContent = message;
+    errorEl.style.display = 'block';
+  }
+
+  hideError(): void {
+    requireElement('app-error').style.display = 'none';
+    requireElement('login-error').style.display = 'none';
   }
 
   setupEventListeners(): void {
@@ -276,7 +336,7 @@ export class KanbanBoard {
     requireButton('clear-filter').addEventListener('click', () => this.clearFilter());
 
     requireButton('update-history-btn').addEventListener('click', () => {
-      void this.openHistoryModal();
+      this.openHistoryModal();
     });
     requireElement('close-history-modal').addEventListener('click', () => this.closeHistoryModal());
     requireButton('close-history-btn').addEventListener('click', () => this.closeHistoryModal());
@@ -344,9 +404,20 @@ export class KanbanBoard {
       this.exitGuestMode();
       return;
     }
+    if (this.sync?.hasPending) {
+      await this.sync.flush().catch((err) => console.error('Error saving before logout:', err));
+      if (
+        this.sync.hasPending &&
+        !confirm('Your latest changes could not be saved. Log out and lose them?')
+      ) {
+        return;
+      }
+    }
     if (this.supabase) {
       await this.supabase.auth.signOut();
+      this.sync = new TicketSync(this.supabase);
     }
+    this.hideError();
     this.showLoginScreen();
   }
 
@@ -415,6 +486,7 @@ export class KanbanBoard {
         .select('*')
         .order('created_at', { ascending: true });
 
+      if (!this.isSignedIn()) return;
       if (error) {
         if (
           error.code === '42501' ||
@@ -451,14 +523,14 @@ export class KanbanBoard {
         return;
       }
 
+      if (this.getCurrentBoard()) return;
+
       const savedBoardId = localStorage.getItem(LAST_BOARD_STORAGE_KEY);
       const savedExists = Boolean(savedBoardId && this.boards.some((b) => b.id === savedBoardId));
       this.currentBoardId = savedExists ? savedBoardId : this.boards[0].id;
     } catch (error) {
       console.error('Error loading boards:', error);
       this.showError('Failed to load boards: ' + toAppError(error).message);
-      this.boards = [];
-      this.currentBoardId = null;
     }
   }
 
@@ -485,6 +557,7 @@ export class KanbanBoard {
     localStorage.setItem(LAST_BOARD_STORAGE_KEY, boardId);
     this.clearFilter(false);
     await this.loadData();
+    if (this.currentBoardId !== boardId) return;
     this.updateBoardTitle();
     this.renderBoardSelector();
     this.renderBoard();
@@ -507,7 +580,7 @@ export class KanbanBoard {
     }
 
     const board: Board = {
-      id: forcedId || this.generateId(),
+      id: forcedId || generateId(),
       name: trimmed,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString()
@@ -539,6 +612,7 @@ export class KanbanBoard {
           localStorage.setItem(LAST_BOARD_STORAGE_KEY, board.id);
           this.tickets = [];
         }
+        this.loadedBoardId = board.id;
         this.clearFilter(false);
         this.renderBoardSelector();
         this.updateBoardTitle();
@@ -548,7 +622,7 @@ export class KanbanBoard {
       return board;
     } catch (error) {
       console.error('Error creating board:', error);
-      if (!silent) this.showError('Failed to create board: ' + toAppError(error).message);
+      this.showError('Failed to create board: ' + toAppError(error).message);
       return null;
     }
   }
@@ -626,6 +700,7 @@ export class KanbanBoard {
           .delete()
           .eq('id', boardId);
         if (error) throw error;
+        this.sync?.forgetBoard(boardId);
       } else {
         delete this.guestTicketsByBoard[boardId];
       }
@@ -634,13 +709,13 @@ export class KanbanBoard {
 
       if (this.currentBoardId === boardId) {
         this.currentBoardId = this.boards[0].id;
+        this.clearFilter(false);
         if (this.isGuest) {
           this.tickets = this.guestTicketsByBoard[this.currentBoardId] || [];
           this.guestTicketsByBoard[this.currentBoardId] = this.tickets;
           this.saveGuestState();
         } else {
           localStorage.setItem(LAST_BOARD_STORAGE_KEY, this.currentBoardId);
-          this.clearFilter(false);
           await this.loadData();
         }
       } else if (this.isGuest) {
@@ -676,165 +751,63 @@ export class KanbanBoard {
   }
 
   async loadData(): Promise<void> {
-    if (!this.isAuthorized || !this.currentBoardId) return;
-    if (this.isGuest) return;
-    if (!this.supabase) return;
+    const boardId = this.currentBoardId;
+    const { supabase, sync } = this;
+    if (!this.isSignedIn() || !boardId || !supabase || !sync) return;
+    const isStale = () => !this.isSignedIn() || this.currentBoardId !== boardId;
 
     try {
-      const { data, error } = await this.supabase
-        .from('tickets')
-        .select('*')
-        .eq('board_id', this.currentBoardId)
-        .order('created_at', { ascending: true });
+      let loaded: Ticket[];
+      let revision: number;
+      do {
+        // A failed save is already reported, and its changes are put back on top below.
+        await sync.flush().catch(() => undefined);
+        revision = sync.revision;
+        loaded = await this.fetchTickets(supabase, boardId);
+        if (isStale()) return;
+      } while (sync.revision !== revision);
 
-      if (error) {
-        if (error.code === 'PGRST116') {
-          this.showError('Database table not found. Please run the SQL schema in Supabase SQL Editor.');
-          console.error('Table "tickets" does not exist. Run scripts/database_schema.sql');
-          return;
-        }
-        throw error;
-      }
-
-      this.tickets = (data || []).map((ticket: {
-        id: string;
-        board_id: string;
-        title: string;
-        description: string | null;
-        category: string | null;
-        due_date: string | null;
-        column_name: string | null;
-        created_at: string;
-        updated_at: string;
-      }) => ({
-        id: ticket.id,
-        boardId: ticket.board_id,
-        title: ticket.title,
-        description: ticket.description || '',
-        category: ticket.category || 'Task',
-        dueDate: ticket.due_date ? new Date(ticket.due_date).toISOString() : null,
-        column: ticket.column_name || 'ideas',
-        createdAt: ticket.created_at,
-        updatedAt: ticket.updated_at
-      }));
-
+      this.tickets = sync.applyPending(boardId, loaded);
+      this.loadedBoardId = boardId;
+      if (!sync.hasPending) this.hideError();
       this.updateDataStatus('Data loaded from Supabase');
     } catch (error) {
+      if (isStale()) return;
       console.error('Error loading data:', error);
       this.showError('Failed to load data: ' + toAppError(error).message);
-      this.tickets = [];
+      // Reloading the open board keeps what is there. Cards of another board must not stay.
+      if (this.loadedBoardId !== boardId) this.tickets = [];
     }
   }
 
-  async saveData(): Promise<void> {
-    if (!this.isAuthorized) {
-      console.error('Cannot save: User not authorized');
-      return;
-    }
-
-    if (!this.currentBoardId) {
-      console.error('Cannot save: No board selected');
-      return;
-    }
-
-    if (this.isGuest) {
-      this.saveGuestState();
-      this.updateDataStatus('Saved on this device', true);
-      return;
-    }
-
-    if (!this.supabase) return;
-
-    const {
-      data: { session }
-    } = await this.supabase.auth.getSession();
-    if (!session) {
-      console.error('Cannot save: No active session');
-      this.showError('Session expired. Please sign in again.');
-      return;
-    }
-
-    try {
-      if (this.tickets.length === 0) {
-        const { error: deleteError } = await this.supabase
-          .from('tickets')
-          .delete()
-          .eq('board_id', this.currentBoardId);
-
-        if (deleteError && deleteError.code !== 'PGRST116') {
-          console.error('Delete error:', deleteError);
-          throw deleteError;
-        }
-        this.updateDataStatus('✓ Saved to Supabase', true);
-        return;
-      }
-
-      const ticketsToUpsert = this.tickets.map((ticket) => ({
-        id: ticket.id,
-        board_id: this.currentBoardId,
-        title: ticket.title,
-        description: ticket.description || null,
-        category: ticket.category || 'Task',
-        due_date: ticket.dueDate ? new Date(ticket.dueDate).toISOString() : null,
-        column_name: ticket.column || 'ideas'
-      }));
-
-      const { data: existingTickets, error: fetchError } = await this.supabase
+  async fetchTickets(supabase: SupabaseClient, boardId: string): Promise<Ticket[]> {
+    const tickets: Ticket[] = [];
+    // Supabase returns a limited number of rows per request.
+    for (;;) {
+      const { data, error } = await supabase
         .from('tickets')
-        .select('id')
-        .eq('board_id', this.currentBoardId);
+        .select('*')
+        .eq('board_id', boardId)
+        .order('created_at', { ascending: true })
+        .order('id', { ascending: true })
+        .range(tickets.length, tickets.length + TICKETS_PER_LOAD - 1);
+      if (error) throw error;
 
-      if (fetchError && fetchError.code !== 'PGRST116') {
-        console.error('Fetch error:', fetchError);
-        throw fetchError;
+      for (const row of data) {
+        tickets.push({
+          id: row.id,
+          boardId: row.board_id,
+          title: row.title,
+          description: row.description || '',
+          category: row.category || 'Task',
+          dueDate: row.due_date ? new Date(row.due_date).toISOString() : null,
+          column: row.column_name || 'ideas',
+          createdAt: row.created_at,
+          updatedAt: row.updated_at
+        });
       }
-
-      const existingIds = new Set((existingTickets || []).map((t: { id: string }) => t.id));
-      const currentIds = new Set(this.tickets.map((t) => t.id));
-
-      const idsToDelete = Array.from(existingIds).filter((id) => !currentIds.has(id));
-      if (idsToDelete.length > 0) {
-        const { error: deleteError } = await this.supabase
-          .from('tickets')
-          .delete()
-          .in('id', idsToDelete)
-          .eq('board_id', this.currentBoardId);
-
-        if (deleteError) {
-          console.error('Delete error:', deleteError);
-          throw deleteError;
-        }
-      }
-
-      const { error: upsertError } = await this.supabase
-        .from('tickets')
-        .upsert(ticketsToUpsert, { onConflict: 'id' });
-
-      if (upsertError) {
-        console.error('Upsert error:', upsertError);
-        console.error('Error details:', JSON.stringify(upsertError, null, 2));
-        throw upsertError;
-      }
-
-      this.updateDataStatus('✓ Saved to Supabase', true);
-    } catch (error) {
-      const appError = toAppError(error);
-      console.error('Error saving data:', error);
-      console.error('Error code:', appError.code);
-      console.error('Error message:', appError.message);
-      console.error('Error details:', error);
-
-      let errorMessage = 'Failed to save data: ' + appError.message;
-      if (appError.code === '42501' || appError.message?.includes('permission')) {
-        errorMessage =
-          'Permission denied. Please check that your email matches the authorized email and that RLS policies are set up correctly.';
-      }
-      this.showError(errorMessage);
+      if (data.length < TICKETS_PER_LOAD) return tickets;
     }
-  }
-
-  generateId(): string {
-    return Date.now().toString(36) + Math.random().toString(36).substr(2);
   }
 
   createTicket(
@@ -845,7 +818,7 @@ export class KanbanBoard {
     column: string
   ): Ticket {
     const ticket: Ticket = {
-      id: this.generateId(),
+      id: generateId(),
       boardId: this.currentBoardId,
       title: title || 'Untitled Ticket',
       description: description || '',
@@ -856,7 +829,7 @@ export class KanbanBoard {
       updatedAt: new Date().toISOString()
     };
     this.tickets.push(ticket);
-    this.persist().catch((err) => console.error('Error saving after create:', err));
+    this.saveTickets([ticket]);
     return ticket;
   }
 
@@ -865,7 +838,7 @@ export class KanbanBoard {
     if (ticket) {
       Object.assign(ticket, updates);
       ticket.updatedAt = new Date().toISOString();
-      this.persist().catch((err) => console.error('Error saving after update:', err));
+      this.saveTickets([ticket]);
       return ticket;
     }
     return null;
@@ -873,7 +846,12 @@ export class KanbanBoard {
 
   deleteTicketById(id: string): void {
     this.tickets = this.tickets.filter((t) => t.id !== id);
-    this.persist().catch((err) => console.error('Error saving after delete:', err));
+    if (this.isGuest) {
+      this.saveGuestState();
+      return;
+    }
+    this.sync?.queueDelete(id);
+    void this.sendChanges();
   }
 
   moveTicket(id: string, newColumn: string): Ticket | null {
@@ -881,7 +859,7 @@ export class KanbanBoard {
     if (ticket) {
       ticket.column = newColumn;
       ticket.updatedAt = new Date().toISOString();
-      this.persist().catch((err) => console.error('Error saving after move:', err));
+      this.saveTickets([ticket]);
       return ticket;
     }
     return null;
@@ -892,20 +870,10 @@ export class KanbanBoard {
       const container = requireElement(`tickets-${column}`);
       container.innerHTML = '';
 
-      let tickets = this.tickets.filter((t) => t.column === column);
-
-      if (this.filterStartDate || this.filterEndDate) {
-        tickets = tickets.filter((ticket) => {
-          if (!ticket.dueDate) return false;
-          const dueDate = new Date(ticket.dueDate);
-          const start = this.filterStartDate ? new Date(this.filterStartDate) : null;
-          const end = this.filterEndDate ? new Date(this.filterEndDate) : null;
-
-          if (start && dueDate < start) return false;
-          if (end && dueDate > end) return false;
-          return true;
-        });
-      }
+      const tickets = this.tickets.filter(
+        (t) =>
+          t.column === column && isDueInRange(t.dueDate, this.filterStartDate, this.filterEndDate)
+      );
 
       tickets.forEach((ticket) => {
         const ticketElement = this.createTicketElement(ticket);
@@ -981,30 +949,37 @@ export class KanbanBoard {
   }
 
   openTicketModal(ticketId: string | null = null, defaultColumn: string | null = null): void {
-    const modal = requireElement('ticket-modal');
-    modal.classList.add('active');
+    const ticket = ticketId ? this.tickets.find((t) => t.id === ticketId) : null;
+    if (ticketId && !ticket) return;
 
-    if (ticketId) {
-      const ticket = this.tickets.find((t) => t.id === ticketId);
-      if (ticket) {
-        this.currentTicketId = ticketId;
-        requireInput('ticket-title').value = ticket.title;
-        requireTextArea('ticket-description').value = ticket.description || '';
-        requireSelect('ticket-category').value = ticket.category || 'Task';
-        requireSelect('ticket-column').value = ticket.column;
+    const categorySelect = requireSelect('ticket-category');
+    categorySelect.querySelector('[data-imported]')?.remove();
+    requireElement('ticket-modal').classList.add('active');
 
-        if (ticket.dueDate) {
-          const date = new Date(ticket.dueDate);
-          const localDateTime = new Date(date.getTime() - date.getTimezoneOffset() * 60000)
-            .toISOString()
-            .slice(0, 16);
-          requireInput('ticket-due-date').value = localDateTime;
-        } else {
-          requireInput('ticket-due-date').value = '';
-        }
-
-        requireButton('delete-ticket').style.display = 'block';
+    if (ticket) {
+      this.currentTicketId = ticket.id;
+      requireInput('ticket-title').value = ticket.title;
+      requireTextArea('ticket-description').value = ticket.description || '';
+      // An imported card can have a category of its own, which saving must not change.
+      if (![...categorySelect.options].some((option) => option.value === ticket.category)) {
+        const option = new Option(ticket.category, ticket.category);
+        option.dataset.imported = '';
+        categorySelect.add(option);
       }
+      categorySelect.value = ticket.category;
+      requireSelect('ticket-column').value = ticket.column;
+
+      if (ticket.dueDate) {
+        const date = new Date(ticket.dueDate);
+        const localDateTime = new Date(date.getTime() - date.getTimezoneOffset() * 60000)
+          .toISOString()
+          .slice(0, 16);
+        requireInput('ticket-due-date').value = localDateTime;
+      } else {
+        requireInput('ticket-due-date').value = '';
+      }
+
+      requireButton('delete-ticket').style.display = 'block';
     } else {
       this.currentTicketId = null;
       requireInput('ticket-title').value = '';
@@ -1135,119 +1110,19 @@ export class KanbanBoard {
     reader.onload = (e) => {
       const text = e.target?.result;
       if (typeof text !== 'string') return;
-      this.parseCSV(text);
+      const cards = cardsFromCsv(text, this.currentBoardId, this.tickets);
+      this.addImportedCards(cards);
+      alert(`Imported ${cards.length} tickets from CSV`);
       input.value = '';
     };
     reader.readAsText(file);
   }
 
-  parseCSV(csvText: string): void {
-    const lines = csvText.split('\n');
-    if (lines.length < 2) return;
-
-    const headerLine = lines[0].trim();
-    const headers = this.parseCSVLine(headerLine).map((h) => h.trim());
-    const importedTickets: Ticket[] = [];
-
-    for (let i = 1; i < lines.length; i++) {
-      const line = lines[i].trim();
-      if (!line) continue;
-
-      const values = this.parseCSVLine(line);
-      if (values.length < headers.length) continue;
-
-      const row: Record<string, string> = {};
-      headers.forEach((header, index) => {
-        row[header] = values[index] || '';
-      });
-
-      const cardName = row['Card Name'] || '';
-      const cardDescription = row['Card Description'] || '';
-      const labels = row['Labels'] || '';
-      const dueDate = row['Due Date'] || '';
-      const listName = row['List Name'] || '';
-
-      if (!cardName) continue;
-
-      let category = 'Task';
-      if (labels) {
-        const categoryMatch = labels.match(/^(\w+)\s*\(/);
-        if (categoryMatch) {
-          category = categoryMatch[1];
-        }
-      }
-
-      let column = 'ideas';
-      if (listName === 'Ideas') {
-        column = 'ideas';
-      } else if (listName === 'Backlog (Accepted Ideas)') {
-        column = 'backlog';
-      } else if (listName === 'In Progress') {
-        column = 'in-progress';
-      } else if (listName === 'Done') {
-        column = 'done';
-      }
-
-      let parsedDueDate: string | null = null;
-      if (dueDate) {
-        const date = new Date(dueDate);
-        if (!isNaN(date.getTime())) {
-          parsedDueDate = date.toISOString();
-        }
-      }
-
-      const existingTicket = this.tickets.find(
-        (t) => t.title.toLowerCase() === cardName.toLowerCase()
-      );
-
-      if (!existingTicket) {
-        importedTickets.push({
-          id: this.generateId(),
-          boardId: this.currentBoardId,
-          title: cardName,
-          description: cardDescription,
-          category,
-          dueDate: parsedDueDate,
-          column,
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString()
-        });
-      }
-    }
-
-    this.tickets.push(...importedTickets);
-    this.persist().catch((err) => console.error('Error saving after CSV import:', err));
+  addImportedCards(cards: Ticket[]): void {
+    if (cards.length === 0) return;
+    this.tickets.push(...cards);
+    this.saveTickets(cards);
     this.renderBoard();
-
-    alert(`Imported ${importedTickets.length} tickets from CSV`);
-  }
-
-  parseCSVLine(line: string): string[] {
-    const values: string[] = [];
-    let current = '';
-    let inQuotes = false;
-
-    for (let i = 0; i < line.length; i++) {
-      const char = line[i];
-      const nextChar = line[i + 1];
-
-      if (char === '"') {
-        if (inQuotes && nextChar === '"') {
-          current += '"';
-          i++;
-        } else {
-          inQuotes = !inQuotes;
-        }
-      } else if (char === ',' && !inQuotes) {
-        values.push(current.trim());
-        current = '';
-      } else {
-        current += char;
-      }
-    }
-    values.push(current.trim());
-
-    return values;
   }
 
   exportJSON(): void {
@@ -1277,52 +1152,23 @@ export class KanbanBoard {
 
     const reader = new FileReader();
     reader.onload = (e) => {
+      input.value = '';
       try {
         const raw = e.target?.result;
         if (typeof raw !== 'string') return;
         const parsed: unknown = JSON.parse(raw);
-        const imported = Array.isArray(parsed)
-          ? parsed
-          : parsed && typeof parsed === 'object' && 'tickets' in parsed
-            ? (parsed as { tickets: unknown }).tickets
-            : null;
-        if (!Array.isArray(imported)) {
+        const cards = cardsFromJson(parsed, this.currentBoardId, this.tickets);
+        if (!cards) {
           alert(
             'Invalid JSON format. Expected an array of tickets or an export object with a tickets array.'
           );
           return;
         }
-
-        let importCount = 0;
-        imported.forEach((item: unknown) => {
-          if (!item || typeof item !== 'object') return;
-          const ticket = item as Partial<Ticket> & { id?: string };
-          if (!this.tickets.find((t) => t.id === ticket.id)) {
-            if (!ticket.id) {
-              ticket.id = this.generateId();
-            }
-            const normalized: Ticket = {
-              id: ticket.id,
-              boardId: this.currentBoardId,
-              title: ticket.title || 'Untitled Ticket',
-              description: ticket.description || '',
-              category: ticket.category || 'Task',
-              dueDate: ticket.dueDate ?? null,
-              column: ticket.column || 'ideas',
-              createdAt: ticket.createdAt || new Date().toISOString(),
-              updatedAt: ticket.updatedAt || new Date().toISOString()
-            };
-            this.tickets.push(normalized);
-            importCount++;
-          }
-        });
-        this.persist().catch((err) => console.error('Error saving after JSON import:', err));
-        this.renderBoard();
-        alert(`Imported ${importCount} tickets into the current board`);
+        this.addImportedCards(cards);
+        alert(`Imported ${cards.length} tickets into the current board`);
       } catch (error) {
         alert('Error parsing JSON file: ' + toAppError(error).message);
       }
-      input.value = '';
     };
     reader.readAsText(file);
   }
@@ -1334,196 +1180,43 @@ export class KanbanBoard {
     statusEl.textContent = message;
     statusEl.style.color = isSuccess ? '#4caf50' : 'var(--text-secondary)';
 
+    window.clearTimeout(this.statusTimer);
     if (isSuccess) {
-      setTimeout(() => {
+      this.statusTimer = window.setTimeout(() => {
         statusEl.textContent = this.isGuest ? 'Using this browser only' : 'Connected to Supabase';
         statusEl.style.color = 'var(--text-secondary)';
       }, 3000);
     }
   }
 
-  async openHistoryModal(): Promise<void> {
+  openHistoryModal(): void {
     if (!this.isAuthorized) return;
-
-    const modal = requireElement('history-modal');
-    modal.classList.add('active');
-
-    const contentEl = document.getElementById('history-content');
-    if (contentEl) {
-      contentEl.innerHTML =
-        '<p style="text-align: center; color: var(--text-secondary); padding: 20px;">Loading history...</p>';
-    }
-
-    await this.loadHistory();
-
-    const viewMode = requireSelect('history-view-mode').value;
-    this.renderHistory(viewMode);
+    requireElement('history-modal').classList.add('active');
+    this.renderHistory(requireSelect('history-view-mode').value);
   }
 
   closeHistoryModal(): void {
     requireElement('history-modal').classList.remove('active');
   }
 
-  async loadHistory(): Promise<void> {
-    if (!this.isAuthorized || !this.currentBoardId) return;
-
-    if (this.isGuest) {
-      this.historyData = this.tickets
-        .filter((ticket) => ticket.column === 'done')
-        .map((ticket) => ({
-          id: ticket.id,
-          title: ticket.title,
-          description: ticket.description || '',
-          category: ticket.category || 'Task',
-          updatedAt: ticket.updatedAt ? new Date(ticket.updatedAt) : null
-        }));
-      return;
-    }
-
-    if (!this.supabase) return;
-
-    try {
-      const { data, error } = await this.supabase
-        .from('tickets')
-        .select('*')
-        .eq('board_id', this.currentBoardId)
-        .eq('column_name', 'done')
-        .order('updated_at', { ascending: false });
-
-      if (error) {
-        console.error('Error loading history from Supabase:', error);
-        this.historyData = [];
-        return;
-      }
-
-      this.historyData = (data || []).map((ticket: {
-        id: string;
-        title: string;
-        description: string | null;
-        category: string | null;
-        updated_at: string | null;
-      }) => ({
-        id: ticket.id,
-        title: ticket.title,
-        description: ticket.description || '',
-        category: ticket.category || 'Task',
-        updatedAt: ticket.updated_at ? new Date(ticket.updated_at) : null
-      }));
-    } catch (error) {
-      console.error('Error loading history:', error);
-      this.historyData = [];
-    }
-  }
-
   renderHistory(viewMode: string): void {
     const contentEl = document.getElementById('history-content');
     if (!contentEl) return;
 
-    if (!this.historyData || this.historyData.length === 0) {
+    const periods = groupHistory(this.tickets, viewMode);
+    if (periods.length === 0) {
       contentEl.innerHTML =
         '<p style="text-align: center; color: var(--text-secondary); padding: 20px;">No completed tasks found.</p>';
       return;
     }
 
-    const grouped = this.groupHistoryByPeriod(this.historyData, viewMode);
-
-    let html = '';
-    const periods = Object.keys(grouped).sort((a, b) => {
-      if (viewMode === 'week' || viewMode === 'month') {
-        return b.localeCompare(a);
-      }
-      return new Date(b).getTime() - new Date(a).getTime();
-    });
-
-    if (periods.length === 0) {
-      html =
-        '<p style="text-align: center; color: var(--text-secondary); padding: 20px;">No completed tasks found.</p>';
-    } else {
-      periods.forEach((period) => {
-        const tickets = grouped[period];
-        html += this.renderHistoryPeriod(period, tickets, viewMode);
-      });
-    }
-
-    contentEl.innerHTML = html;
+    contentEl.innerHTML = periods.map((period) => this.renderHistoryPeriod(period)).join('');
   }
 
-  groupHistoryByPeriod(tickets: HistoryItem[], viewMode: string): Record<string, HistoryItem[]> {
-    const grouped: Record<string, HistoryItem[]> = {};
-
-    tickets.forEach((ticket) => {
-      let date: Date;
-      if (ticket.updatedAt) {
-        date = new Date(ticket.updatedAt);
-        if (isNaN(date.getTime())) {
-          console.warn('Invalid date for ticket:', ticket.id, ticket.updatedAt);
-          date = new Date();
-        }
-      } else {
-        console.warn('No updatedAt for ticket:', ticket.id, 'using current date');
-        date = new Date();
-      }
-
-      let periodKey: string;
-
-      if (viewMode === 'day') {
-        periodKey = date.toISOString().split('T')[0];
-      } else if (viewMode === 'week') {
-        const weekStart = new Date(date);
-        weekStart.setDate(date.getDate() - date.getDay());
-        const year = weekStart.getFullYear();
-        const weekNum = this.getWeekNumber(weekStart);
-        periodKey = `${year}-W${weekNum.toString().padStart(2, '0')}`;
-      } else if (viewMode === 'month') {
-        periodKey = `${date.getFullYear()}-${(date.getMonth() + 1).toString().padStart(2, '0')}`;
-      } else {
-        periodKey = date.toISOString().split('T')[0];
-      }
-
-      if (!grouped[periodKey]) {
-        grouped[periodKey] = [];
-      }
-      grouped[periodKey].push(ticket);
-    });
-
-    return grouped;
-  }
-
-  getWeekNumber(date: Date): number {
-    const d = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
-    const dayNum = d.getUTCDay() || 7;
-    d.setUTCDate(d.getUTCDate() + 4 - dayNum);
-    const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
-    return Math.ceil(((d.getTime() - yearStart.getTime()) / 86400000 + 1) / 7);
-  }
-
-  renderHistoryPeriod(period: string, tickets: HistoryItem[], viewMode: string): string {
-    let periodLabel = period;
-
-    if (viewMode === 'day') {
-      const date = new Date(period);
-      periodLabel = date.toLocaleDateString('en-US', {
-        weekday: 'long',
-        year: 'numeric',
-        month: 'long',
-        day: 'numeric'
-      });
-    } else if (viewMode === 'week') {
-      const [year, week] = period.split('-W');
-      const weekNum = parseInt(week, 10);
-      periodLabel = `Week ${weekNum}, ${year}`;
-    } else if (viewMode === 'month') {
-      const [year, month] = period.split('-');
-      const date = new Date(Number(year), parseInt(month, 10) - 1, 1);
-      periodLabel = date.toLocaleDateString('en-US', {
-        year: 'numeric',
-        month: 'long'
-      });
-    }
-
+  renderHistoryPeriod({ label, tickets }: HistoryPeriod): string {
     let html = `
             <div class="history-period" style="margin-bottom: 30px; border-bottom: 2px solid var(--border-color); padding-bottom: 20px;">
-                <h3 style="color: var(--text-primary); margin-bottom: 15px; font-size: 18px;">${periodLabel}</h3>
+                <h3 style="color: var(--text-primary); margin-bottom: 15px; font-size: 18px;">${label}</h3>
                 <div style="display: flex; flex-direction: column; gap: 10px;">
         `;
 
