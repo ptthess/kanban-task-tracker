@@ -15,13 +15,14 @@ const SKIP_PATH_RE =
 
 const LOCAL_ONLY_RE = /(?:^|\/)(?:config\.js|BoardData\.json|\.env|\.env\.local)$/i;
 
-const ALLOWLIST_RE = /(?:^|\/)\.env\.example$|check-secrets\.js$/;
+const ALLOWLIST_RE = /check-secrets\.js$/;
 
-const FORBIDDEN_NAMES = /(?:^|\/)(?:config\.js|BoardData\.json|\.env|\.env\.local)$/i;
+const FORBIDDEN_NAMES = /(?:^|\/)(?:config\.js|BoardData\.json|\.env(?!\.example$)(?:\.[^/]+)?)$/i;
 
 const PATTERNS = [
     { name: 'JWT-like token', re: /eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/ },
-    { name: 'GitHub PAT', re: /\bghp_[A-Za-z0-9]{20,}\b/ },
+    { name: 'Supabase secret key', re: /\bsb_secret_[A-Za-z0-9_-]{10,}/ },
+    { name: 'GitHub PAT', re: /\b(?:ghp_|github_pat_)[A-Za-z0-9_]{20,}/ },
     { name: 'live Supabase host', re: /https:\/\/(?!YOUR_PROJECT_REF\.supabase\.co)[a-z0-9]+\.supabase\.co/i },
     { name: 'service_role assignment', re: /SUPABASE_SERVICE_ROLE_KEY\s*=\s*(?!your-|process\.env)[^\s#'"]{12,}/ },
     {

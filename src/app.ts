@@ -1,6 +1,6 @@
 import { createClient, type Session, type SupabaseClient, type User } from '@supabase/supabase-js';
 import { SUPABASE_CONFIG } from './config';
-import { requireButton, requireElement, requireInput, requireSelect, requireTextArea } from './dom';
+import { element, requireButton, requireElement, requireInput, requireSelect, requireTextArea } from './dom';
 import { toAppError } from './errors';
 import { isDueInRange } from './dates';
 import { groupHistory, type HistoryPeriod } from './history';
@@ -8,6 +8,7 @@ import { cardsFromCsv, cardsFromJson, generateId } from './import-cards';
 import { SAMPLE_KANBAN } from './sample-board';
 import { TicketSync } from './ticket-sync';
 import {
+  CATEGORIES,
   COLUMNS,
   type Board,
   type CreateBoardOptions,
@@ -20,6 +21,11 @@ const DEFAULT_BOARD_ID = 'default-board';
 const LAST_BOARD_STORAGE_KEY = 'kanban-last-board-id';
 const GUEST_STATE_KEY = 'kanban-guest-state';
 const TICKETS_PER_LOAD = 1000;
+
+async function sha256Hex(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+}
 
 declare global {
   interface Window {
@@ -112,10 +118,16 @@ export class KanbanBoard {
 
   showAuthCallbackError(): void {
     const params = new URLSearchParams(window.location.search);
-    const error = params.get('error_description') || params.get('error');
-    if (error) {
-      this.showError(error.replace(/\+/g, ' '));
-    }
+    const error = params.get('error');
+    if (!error && !params.has('error_description')) return;
+    // Anyone can put text in a link, so none of it is shown on the sign-in page.
+    console.error('Sign-in failed:', error, params.get('error_description'));
+    this.showError(
+      error === 'access_denied'
+        ? 'Google sign-in was canceled or refused. Please try again.'
+        : 'Google sign-in did not finish. Please try again.'
+    );
+    this.clearAuthParamsFromUrl();
   }
 
   clearAuthParamsFromUrl(): void {
@@ -130,9 +142,8 @@ export class KanbanBoard {
   async handleAuthState(session: Session): Promise<void> {
     this.user = session.user;
     const userEmail = (this.user.email || '').trim().toLowerCase();
-    const allowedEmail = String(SUPABASE_CONFIG.allowedEmail || '').trim().toLowerCase();
 
-    if (!userEmail || userEmail !== allowedEmail) {
+    if (!userEmail || (await sha256Hex(userEmail)) !== SUPABASE_CONFIG.allowedEmailHash) {
       await this.supabase?.auth.signOut();
       this.showLoginScreen();
       this.showError(
@@ -185,11 +196,6 @@ export class KanbanBoard {
     this.saveGuestState();
     this.isGuest = false;
     this.isAuthorized = false;
-    this.user = null;
-    this.tickets = [];
-    this.boards = [];
-    this.currentBoardId = null;
-    this.guestTicketsByBoard = {};
     this.showLoginScreen();
   }
 
@@ -276,6 +282,18 @@ export class KanbanBoard {
     requireElement('app-container').style.display = 'none';
     this.isAuthorized = false;
     this.isGuest = false;
+    this.user = null;
+    // Leave nothing of the boards behind in the page for whoever uses it next.
+    this.tickets = [];
+    this.boards = [];
+    this.currentBoardId = null;
+    this.loadedBoardId = null;
+    this.guestTicketsByBoard = {};
+    this.renderBoard();
+    this.renderBoardSelector();
+    this.updateBoardTitle();
+    this.openTicketModal();
+    requireElement('history-content').replaceChildren();
     this.closeModal();
     this.closeHistoryModal();
     const logoutBtn = document.getElementById('logout-btn');
@@ -901,10 +919,7 @@ export class KanbanBoard {
     meta.className = 'ticket-meta';
 
     if (ticket.category) {
-      const label = document.createElement('span');
-      label.className = `ticket-label ${ticket.category.toLowerCase()}`;
-      label.textContent = ticket.category;
-      meta.appendChild(label);
+      meta.appendChild(this.createCategoryLabel(ticket.category));
     }
 
     if (ticket.dueDate) {
@@ -1210,57 +1225,58 @@ export class KanbanBoard {
       return;
     }
 
-    contentEl.innerHTML = periods.map((period) => this.renderHistoryPeriod(period)).join('');
+    contentEl.replaceChildren(...periods.map((period) => this.renderHistoryPeriod(period)));
   }
 
-  renderHistoryPeriod({ label, tickets }: HistoryPeriod): string {
-    let html = `
-            <div class="history-period" style="margin-bottom: 30px; border-bottom: 2px solid var(--border-color); padding-bottom: 20px;">
-                <h3 style="color: var(--text-primary); margin-bottom: 15px; font-size: 18px;">${label}</h3>
-                <div style="display: flex; flex-direction: column; gap: 10px;">
-        `;
+  renderHistoryPeriod({ label, tickets }: HistoryPeriod): HTMLElement {
+    const period = element('div', 'history-period');
+    const list = element('div', 'history-tickets');
+    list.append(...tickets.map((ticket) => this.renderHistoryTicket(ticket)));
+    period.append(
+      element('h3', '', label),
+      list,
+      element(
+        'div',
+        'history-count',
+        `${tickets.length} task${tickets.length !== 1 ? 's' : ''} completed`
+      )
+    );
+    return period;
+  }
 
-    tickets.forEach((ticket) => {
-      const updatedDate = ticket.updatedAt ? new Date(ticket.updatedAt) : new Date();
-      const timeStr = updatedDate.toLocaleTimeString('en-US', {
-        hour: 'numeric',
-        minute: '2-digit',
-        hour12: true
-      });
+  renderHistoryTicket(ticket: Ticket): HTMLElement {
+    const card = element('div', 'history-ticket');
 
-      html += `
-                <div class="history-ticket" style="background: var(--bg-secondary); border: 1px solid var(--border-color); border-radius: 8px; padding: 15px; cursor: pointer;" onclick="kanbanBoard.openTicketFromHistory('${ticket.id}')">
-                    <div style="display: flex; justify-content: space-between; align-items: start; margin-bottom: 8px;">
-                        <div style="flex: 1;">
-                            <div style="font-weight: 600; color: var(--text-primary); margin-bottom: 5px;">${this.escapeHtml(ticket.title)}</div>
-                            ${ticket.description ? `<div style="font-size: 12px; color: var(--text-tertiary); margin-top: 5px;">${this.escapeHtml(ticket.description.substring(0, 100))}${ticket.description.length > 100 ? '...' : ''}</div>` : ''}
-                        </div>
-                        <span class="ticket-label ${ticket.category.toLowerCase()}" style="margin-left: 10px;">${this.escapeHtml(ticket.category)}</span>
-                    </div>
-                    <div style="font-size: 11px; color: var(--text-tertiary); display: flex; align-items: center; gap: 5px;">
-                        <span>✓ Completed</span>
-                        <span style="margin: 0 5px;">•</span>
-                        <span>${timeStr}</span>
-                    </div>
-                </div>
-            `;
+    const text = element('div', 'history-text');
+    text.append(element('div', 'history-title', ticket.title));
+    if (ticket.description) {
+      const isLong = ticket.description.length > 100;
+      text.append(
+        element(
+          'div',
+          'history-description',
+          ticket.description.substring(0, 100) + (isLong ? '...' : '')
+        )
+      );
+    }
+
+    const top = element('div', 'history-top');
+    top.append(text, this.createCategoryLabel(ticket.category));
+
+    const time = new Date(ticket.updatedAt).toLocaleTimeString('en-US', {
+      hour: 'numeric',
+      minute: '2-digit',
+      hour12: true
     });
+    card.append(top, element('div', 'history-time', `✓ Completed • ${time}`));
 
-    html += `
-                </div>
-                <div style="margin-top: 10px; font-size: 12px; color: var(--text-secondary);">
-                    ${tickets.length} task${tickets.length !== 1 ? 's' : ''} completed
-                </div>
-            </div>
-        `;
-
-    return html;
+    card.addEventListener('click', () => this.openTicketFromHistory(ticket.id));
+    return card;
   }
 
-  escapeHtml(text: string): string {
-    const div = document.createElement('div');
-    div.textContent = text ?? '';
-    return div.innerHTML;
+  createCategoryLabel(category: string): HTMLElement {
+    const known = CATEGORIES.includes(category);
+    return element('span', `ticket-label ${known ? category.toLowerCase() : ''}`.trim(), category);
   }
 
   openTicketFromHistory(ticketId: string): void {

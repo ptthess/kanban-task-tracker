@@ -21,3 +21,10 @@ export function requireTextArea(id: string): HTMLTextAreaElement {
 export function requireButton(id: string): HTMLButtonElement {
   return requireElement(id) as HTMLButtonElement;
 }
+
+export function element(tag: string, className = '', text = ''): HTMLElement {
+  const el = document.createElement(tag);
+  if (className) el.className = className;
+  if (text) el.textContent = text;
+  return el;
+}

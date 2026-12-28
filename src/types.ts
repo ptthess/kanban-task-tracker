@@ -1,6 +1,8 @@
 export const COLUMNS = ['ideas', 'backlog', 'in-progress', 'done'] as const;
 export type ColumnId = (typeof COLUMNS)[number];
 
+export const CATEGORIES: readonly string[] = ['Task', 'Graphics', 'Feature', 'Bug', 'Compatibility'];
+
 export type HistoryViewMode = 'day' | 'week' | 'month';
 export type ThemeId = 'classic' | 'dark';
 
