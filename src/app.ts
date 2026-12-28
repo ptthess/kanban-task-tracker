@@ -187,7 +187,7 @@ export class KanbanBoard {
     this.renderBoardSelector();
     this.updateBoardTitle();
     this.renderBoard();
-    this.updateDataStatus('Using this browser only');
+    this.updateDataStatus('');
   }
 
   exitGuestMode(): void {
@@ -302,7 +302,7 @@ export class KanbanBoard {
 
   showApp(): void {
     requireElement('login-screen').style.display = 'none';
-    requireElement('app-container').style.display = 'block';
+    requireElement('app-container').style.display = 'flex';
     const emailEl = document.getElementById('user-email');
     const logoutBtn = document.getElementById('logout-btn');
     if (this.isGuest) {
@@ -375,6 +375,23 @@ export class KanbanBoard {
       if ((e.target as HTMLElement).id === 'history-modal') {
         this.closeHistoryModal();
       }
+    });
+
+    const toolsToggle = requireButton('tools-toggle');
+    toolsToggle.addEventListener('click', () => {
+      const isOpen = requireElement('header-tools').classList.toggle('open');
+      toolsToggle.setAttribute('aria-expanded', String(isOpen));
+    });
+
+    const fileMenu = requireElement('file-menu') as HTMLDetailsElement;
+    document.addEventListener('click', (e) => {
+      const isSummary = (e.target as HTMLElement).closest('#file-menu summary');
+      if (!isSummary) fileMenu.open = false;
+    });
+    fileMenu.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape') return;
+      fileMenu.open = false;
+      fileMenu.querySelector('summary')?.focus();
     });
 
     requireButton('import-csv').addEventListener('click', () => {
@@ -1263,7 +1280,7 @@ export class KanbanBoard {
     window.clearTimeout(this.statusTimer);
     if (isSuccess) {
       this.statusTimer = window.setTimeout(() => {
-        statusEl.textContent = this.isGuest ? 'Using this browser only' : 'Connected to Supabase';
+        statusEl.textContent = this.isGuest ? '' : 'Connected to Supabase';
       }, 3000);
     }
   }
