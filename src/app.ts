@@ -1146,13 +1146,11 @@ export class KanbanBoard {
     if (!statusEl) return;
 
     statusEl.textContent = message;
-    statusEl.style.color = isSuccess ? '#4caf50' : 'var(--text-secondary)';
 
     window.clearTimeout(this.statusTimer);
     if (isSuccess) {
       this.statusTimer = window.setTimeout(() => {
         statusEl.textContent = this.isGuest ? 'Using this browser only' : 'Connected to Supabase';
-        statusEl.style.color = 'var(--text-secondary)';
       }, 3000);
     }
   }

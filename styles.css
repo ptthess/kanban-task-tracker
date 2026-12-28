@@ -5,6 +5,7 @@
 }
 
 :root {
+    color-scheme: light;
     /* Classic Theme Colors */
     --bg-gradient-start: #667eea;
     --bg-gradient-end: #764ba2;
@@ -15,8 +16,12 @@
     --text-secondary: #555;
     --text-tertiary: #666;
     --border-color: #e0e0e0;
-    --primary-color: #667eea;
-    --primary-hover: #5568d3;
+    --primary-color: #4c5fd5;
+    --primary-hover: #3b4cba;
+    --button-bg: #4c5fd5;
+    --button-hover: #3b4cba;
+    --input-border: #868ca3;
+    --danger-text: #c62828;
     --shadow: rgba(0, 0, 0, 0.1);
     --shadow-hover: rgba(102, 126, 234, 0.2);
     --modal-bg: rgba(0, 0, 0, 0.5);
@@ -27,6 +32,7 @@
 }
 
 body.dark-theme {
+    color-scheme: dark;
     /* Dark Theme Colors */
     --bg-gradient-start: #1a1a2e;
     --bg-gradient-end: #16213e;
@@ -35,10 +41,14 @@ body.dark-theme {
     --bg-ticket: #2a2a3e;
     --text-primary: #e0e0e0;
     --text-secondary: #b0b0b0;
-    --text-tertiary: #888;
+    --text-tertiary: #a9a9b8;
     --border-color: #404050;
-    --primary-color: #7c8aff;
-    --primary-hover: #6b7aee;
+    --primary-color: #8f9bff;
+    --primary-hover: #a5afff;
+    --button-bg: #5362dc;
+    --button-hover: #6271e8;
+    --input-border: #7d7d95;
+    --danger-text: #ff9a92;
     --shadow: rgba(0, 0, 0, 0.3);
     --shadow-hover: rgba(124, 138, 255, 0.3);
     --modal-bg: rgba(0, 0, 0, 0.8);
@@ -46,6 +56,13 @@ body.dark-theme {
     --scrollbar-track: #1a1a2e;
     --scrollbar-thumb: #7c8aff;
     --scrollbar-thumb-hover: #6b7aee;
+}
+
+button,
+input,
+select,
+textarea {
+    font-family: inherit;
 }
 
 body {
@@ -77,13 +94,13 @@ body {
 }
 
 .login-container h1 {
-    color: #667eea;
+    color: var(--primary-color);
     font-size: 32px;
     margin-bottom: 20px;
 }
 
 .login-container p {
-    color: #666;
+    color: #555;
     margin-bottom: 30px;
     font-size: 16px;
 }
@@ -101,7 +118,7 @@ body {
 
 .login-divider {
     margin: 0;
-    color: #888;
+    color: #555;
     font-size: 13px;
     text-transform: uppercase;
     letter-spacing: 0.04em;
@@ -110,11 +127,11 @@ body {
 .guest-note {
     margin: 18px 0 0;
     font-size: 13px;
-    color: #888;
+    color: #555;
 }
 
 .error-message {
-    color: #f44336;
+    color: var(--danger-text);
     margin-top: 15px;
     padding: 10px;
     background: rgba(244, 67, 54, 0.1);
@@ -125,24 +142,15 @@ body {
 .app-error {
     margin: 0 0 20px;
     background: var(--modal-content);
-    border: 2px solid #f44336;
+    border: 2px solid var(--danger-text);
 }
 
 body.dark-theme .login-container {
     background: rgba(30, 30, 46, 0.95);
 }
 
-body.dark-theme .login-container h1 {
-    color: #7c8aff;
-}
-
 body.dark-theme .login-container p {
     color: #b0b0b0;
-}
-
-body.dark-theme .login-divider,
-body.dark-theme .guest-note {
-    color: #888;
 }
 
 .app-container {
@@ -230,7 +238,7 @@ body.dark-theme .guest-note {
 }
 
 .data-status {
-    font-size: 12px;
+    font-size: 13px;
     color: var(--text-secondary);
     max-width: 180px;
     line-height: 1.3;
@@ -244,7 +252,7 @@ body.dark-theme .guest-note {
 
 .board-selector select {
     padding: 8px 12px;
-    border: 2px solid var(--border-color);
+    border: 1px solid var(--input-border);
     border-radius: 6px;
     font-size: 14px;
     background: var(--bg-primary);
@@ -259,19 +267,19 @@ body.dark-theme .guest-note {
     border-color: var(--primary-color);
 }
 
-.btn-danger-outline {
-    border: 2px solid #e74c3c;
+.btn-secondary.btn-danger-outline {
+    border-color: var(--danger-text);
     background: transparent;
-    color: #e74c3c;
+    color: var(--danger-text);
 }
 
-.btn-danger-outline:hover:not(:disabled) {
-    background: #e74c3c;
+.btn-secondary.btn-danger-outline:hover:not(:disabled) {
+    background: #c62828;
     color: white;
 }
 
 .btn-danger-outline:disabled {
-    opacity: 0.45;
+    opacity: 0.6;
     cursor: not-allowed;
 }
 
@@ -283,7 +291,7 @@ body.dark-theme .guest-note {
 
 .theme-selector select {
     padding: 8px 12px;
-    border: 2px solid var(--border-color);
+    border: 1px solid var(--input-border);
     border-radius: 6px;
     font-size: 14px;
     background: var(--bg-secondary);
@@ -304,7 +312,7 @@ body.dark-theme .guest-note {
 
 .filter-section input[type="date"] {
     padding: 8px 12px;
-    border: 2px solid var(--border-color);
+    border: 1px solid var(--input-border);
     border-radius: 6px;
     font-size: 14px;
     background: var(--bg-primary);
@@ -355,11 +363,11 @@ body.dark-theme .guest-note {
 }
 
 .ticket-count {
-    background: var(--primary-color);
+    background: var(--button-bg);
     color: white;
     padding: 4px 10px;
     border-radius: 12px;
-    font-size: 12px;
+    font-size: 13px;
     font-weight: 600;
     transition: background 0.3s ease;
 }
@@ -413,34 +421,31 @@ body.dark-theme .guest-note {
 .ticket-label {
     padding: 4px 10px;
     border-radius: 12px;
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 600;
     text-transform: uppercase;
+    background: #5a6268;
+    color: white;
 }
 
 .ticket-label.task {
-    background: #4caf50;
-    color: white;
+    background: #2e7d32;
 }
 
 .ticket-label.graphics {
-    background: #ff9800;
-    color: white;
+    background: #a84a00;
 }
 
 .ticket-label.feature {
-    background: #2196f3;
-    color: white;
+    background: #1565c0;
 }
 
 .ticket-label.bug {
-    background: #f44336;
-    color: white;
+    background: #c62828;
 }
 
 .ticket-label.compatibility {
-    background: #9c27b0;
-    color: white;
+    background: #7b1fa2;
 }
 
 .ticket-due-date {
@@ -459,12 +464,12 @@ body.dark-theme .guest-note {
 }
 
 .ticket-due-date.overdue {
-    color: #f44336;
+    color: var(--danger-text);
     font-weight: 600;
 }
 
 .add-ticket-btn {
-    background: var(--primary-color);
+    background: var(--button-bg);
     color: white;
     border: none;
     padding: 12px;
@@ -477,7 +482,7 @@ body.dark-theme .guest-note {
 }
 
 .add-ticket-btn:hover {
-    background: var(--primary-hover);
+    background: var(--button-hover);
 }
 
 .btn-primary, .btn-secondary, .btn-danger {
@@ -491,30 +496,30 @@ body.dark-theme .guest-note {
 }
 
 .btn-primary {
-    background: var(--primary-color);
+    background: var(--button-bg);
     color: white;
 }
 
 .btn-primary:hover {
-    background: var(--primary-hover);
+    background: var(--button-hover);
 }
 
 .btn-secondary {
-    background: #6c757d;
+    background: #5a6268;
     color: white;
 }
 
 .btn-secondary:hover {
-    background: #5a6268;
+    background: #495057;
 }
 
 .btn-danger {
-    background: #f44336;
+    background: #c62828;
     color: white;
 }
 
 .btn-danger:hover {
-    background: #d32f2f;
+    background: #a31f1f;
 }
 
 /* Modal Styles */
@@ -611,10 +616,9 @@ body.dark-theme .guest-note {
 .form-group textarea {
     width: 100%;
     padding: 12px;
-    border: 2px solid var(--border-color);
+    border: 1px solid var(--input-border);
     border-radius: 6px;
     font-size: 14px;
-    font-family: inherit;
     background: var(--bg-secondary);
     color: var(--text-primary);
     transition: border-color 0.3s, background 0.3s, color 0.3s;
@@ -721,18 +725,18 @@ body.dark-theme .guest-note {
 }
 
 .history-description {
-    font-size: 12px;
+    font-size: 14px;
     color: var(--text-tertiary);
 }
 
 .history-time {
-    font-size: 11px;
+    font-size: 13px;
     color: var(--text-tertiary);
 }
 
 .history-count {
     margin-top: 10px;
-    font-size: 12px;
+    font-size: 13px;
     color: var(--text-secondary);
 }
 
