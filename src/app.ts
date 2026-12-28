@@ -51,6 +51,7 @@ export class KanbanBoard {
   loadedBoardId: string | null = null;
   openingBoards: Promise<void> | null = null;
   statusTimer: number | undefined;
+  openedTicketForm = '';
 
   constructor() {
     void this.init();
@@ -344,9 +345,17 @@ export class KanbanBoard {
       });
     });
 
-    requireElement('close-modal').addEventListener('click', () => this.closeModal());
-    requireButton('cancel-ticket').addEventListener('click', () => this.closeModal());
-    requireButton('save-ticket').addEventListener('click', () => this.saveTicket());
+    requireElement('close-modal').addEventListener('click', () => this.dismissModal());
+    requireButton('cancel-ticket').addEventListener('click', () => this.dismissModal());
+    requireDialog('ticket-modal').addEventListener('cancel', (e) => {
+      e.preventDefault();
+      this.dismissModal();
+    });
+    requireElement('ticket-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      this.saveTicket();
+    });
+    requireInput('ticket-title').addEventListener('input', () => this.showTitleError(false));
     requireButton('delete-ticket').addEventListener('click', () => this.deleteTicket());
 
     requireButton('apply-filter').addEventListener('click', () => this.applyFilter());
@@ -392,7 +401,7 @@ export class KanbanBoard {
 
     requireElement('ticket-modal').addEventListener('click', (e) => {
       if ((e.target as HTMLElement).id === 'ticket-modal') {
-        this.closeModal();
+        this.dismissModal();
       }
     });
   }
@@ -1005,6 +1014,33 @@ export class KanbanBoard {
       requireButton('delete-ticket').style.display = 'none';
       requireInput('ticket-title').focus();
     }
+
+    this.showTitleError(false);
+    requireElement('ticket-form').querySelector('.modal-body')!.scrollTop = 0;
+    this.openedTicketForm = this.readTicketForm();
+  }
+
+  readTicketForm(): string {
+    return JSON.stringify([
+      requireInput('ticket-title').value,
+      requireTextArea('ticket-description').value,
+      requireSelect('ticket-category').value,
+      requireSelect('ticket-column').value,
+      requireInput('ticket-due-date').value
+    ]);
+  }
+
+  showTitleError(show: boolean): void {
+    requireElement('ticket-title-error').hidden = !show;
+    requireInput('ticket-title').setAttribute('aria-invalid', String(show));
+  }
+
+  /** Closes the card without saving, after asking when that would lose something. */
+  dismissModal(): void {
+    if (this.readTicketForm() !== this.openedTicketForm && !confirm('Discard your changes to this card?')) {
+      return;
+    }
+    this.closeModal();
   }
 
   closeModal(): void {
@@ -1026,7 +1062,8 @@ export class KanbanBoard {
     const dueDate = dueDateInput ? new Date(dueDateInput).toISOString() : null;
 
     if (!title) {
-      alert('Please enter a title for the ticket');
+      this.showTitleError(true);
+      requireInput('ticket-title').focus();
       return;
     }
 

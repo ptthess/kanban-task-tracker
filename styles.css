@@ -574,7 +574,8 @@ body.dark-theme .login-container p {
     width: 90%;
     max-width: 600px;
     max-height: 90vh;
-    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
     box-shadow: 0 10px 40px var(--shadow);
     animation: modalSlideIn 0.3s ease;
     transition: background 0.3s ease, box-shadow 0.3s ease;
@@ -621,7 +622,19 @@ body.dark-theme .login-container p {
 }
 
 .modal-body {
-    padding: 30px;
+    padding: 24px 30px;
+    overflow-y: auto;
+}
+
+#delete-ticket {
+    margin-right: auto;
+}
+
+.field-error {
+    margin-top: 6px;
+    color: var(--danger-text);
+    font-size: 14px;
+    font-weight: 600;
 }
 
 .form-group {
@@ -673,24 +686,24 @@ body.dark-theme .login-container p {
 
 /* Scrollbar Styling */
 .tickets-container::-webkit-scrollbar,
-.modal-content::-webkit-scrollbar {
+.modal-body::-webkit-scrollbar {
     width: 8px;
 }
 
 .tickets-container::-webkit-scrollbar-track,
-.modal-content::-webkit-scrollbar-track {
+.modal-body::-webkit-scrollbar-track {
     background: var(--scrollbar-track);
     border-radius: 4px;
 }
 
 .tickets-container::-webkit-scrollbar-thumb,
-.modal-content::-webkit-scrollbar-thumb {
+.modal-body::-webkit-scrollbar-thumb {
     background: var(--scrollbar-thumb);
     border-radius: 4px;
 }
 
 .tickets-container::-webkit-scrollbar-thumb:hover,
-.modal-content::-webkit-scrollbar-thumb:hover {
+.modal-body::-webkit-scrollbar-thumb:hover {
     background: var(--scrollbar-thumb-hover);
 }
 
