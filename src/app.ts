@@ -358,7 +358,8 @@ export class KanbanBoard {
     requireInput('ticket-title').addEventListener('input', () => this.showTitleError(false));
     requireButton('delete-ticket').addEventListener('click', () => this.deleteTicket());
 
-    requireButton('apply-filter').addEventListener('click', () => this.applyFilter());
+    requireInput('filter-start-date').addEventListener('change', () => this.applyFilter());
+    requireInput('filter-end-date').addEventListener('change', () => this.applyFilter());
     requireButton('clear-filter').addEventListener('click', () => this.clearFilter());
 
     requireButton('update-history-btn').addEventListener('click', () => {
@@ -865,7 +866,23 @@ export class KanbanBoard {
     void this.sendChanges();
   }
 
+  renderFilterSummary(): void {
+    const { filterStartDate: start, filterEndDate: end } = this;
+    const summary = requireElement('filter-summary');
+    summary.hidden = !start && !end;
+    requireButton('clear-filter').disabled = summary.hidden;
+    if (summary.hidden) return;
+
+    const shown = this.tickets.filter((t) => isDueInRange(t.dueDate, start, end)).length;
+    summary.textContent =
+      start && end && start > end
+        ? 'The first date is after the second one, so no card can match.'
+        : `Showing ${shown} of ${this.tickets.length} cards. Cards due on other days or without a due date are hidden.`;
+  }
+
   renderBoard(): void {
+    const isFiltered = Boolean(this.filterStartDate || this.filterEndDate);
+    this.renderFilterSummary();
     const focusedId = document.activeElement?.closest<HTMLElement>('.ticket')?.dataset.ticketId;
 
     COLUMNS.forEach((column) => {
@@ -883,7 +900,16 @@ export class KanbanBoard {
       });
 
       const count = this.tickets.filter((t) => t.column === column).length;
-      requireElement(`count-${column}`).textContent = String(count);
+      requireElement(`count-${column}`).textContent = isFiltered
+        ? `${tickets.length} of ${count}`
+        : String(count);
+
+      if (tickets.length === 0) {
+        const hint = isFiltered && count > 0
+          ? 'No cards due in this range.'
+          : 'No cards yet. Add one below or move one here.';
+        container.append(element('p', 'empty-column', hint));
+      }
     });
 
     // The cards were just replaced, so keyboard users would lose their place.

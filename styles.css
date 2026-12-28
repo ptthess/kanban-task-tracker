@@ -315,6 +315,27 @@ body.dark-theme .login-container p {
     transition: border-color 0.3s, background 0.3s, color 0.3s;
 }
 
+.filter-summary {
+    margin-bottom: 20px;
+    padding: 10px 16px;
+    border-radius: 8px;
+    background: var(--modal-content);
+    font-size: 14px;
+    font-weight: 600;
+}
+
+.empty-column {
+    padding: 16px 8px;
+    color: var(--text-secondary);
+    font-size: 14px;
+    text-align: center;
+}
+
+.btn-secondary:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+}
+
 .kanban-board {
     display: flex;
     gap: 20px;
@@ -353,6 +374,7 @@ body.dark-theme .login-container p {
 }
 
 .ticket-count {
+    white-space: nowrap;
     background: var(--button-bg);
     color: white;
     padding: 4px 10px;

@@ -39,11 +39,10 @@
                     </div>
                 </div>
                 <div class="header-group filter-section">
-                    <label for="filter-start-date">Date range:</label>
-                    <input type="date" id="filter-start-date" aria-label="Start date">
+                    <label for="filter-start-date">Due from:</label>
+                    <input type="date" id="filter-start-date" aria-label="Due from">
                     <span class="filter-separator">to</span>
-                    <input type="date" id="filter-end-date" aria-label="End date">
-                    <button type="button" id="apply-filter" class="btn-primary">Apply Filter</button>
+                    <input type="date" id="filter-end-date" aria-label="Due until">
                     <button type="button" id="clear-filter" class="btn-secondary">Clear Filter</button>
                 </div>
             </div>
@@ -66,6 +65,8 @@
         </header>
 
         <div id="app-error" class="error-message app-error" role="alert" style="display: none;"></div>
+
+        <p id="filter-summary" class="filter-summary" role="status" hidden></p>
 
         <div class="kanban-board" id="kanban-board">
             <div class="column" data-column="ideas">
